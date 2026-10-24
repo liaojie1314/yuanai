@@ -72,7 +72,8 @@ _TRUNCATE_SQL = text(
     "knowledge_sources, knowledge_base_members, knowledge_bases, ingestion_jobs, "
     "skill_evaluations, skill_installations, skill_versions, skills, "
     "automation_runs, automation_triggers, automations, webhook_endpoints, "
-    "agent_events, agent_steps, approval_requests, agent_runs, assistants, users "
+    "agent_events, agent_steps, approval_requests, agent_runs, assistants, "
+    "tenants, users "
     "RESTART IDENTITY CASCADE"
 )
 

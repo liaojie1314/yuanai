@@ -214,5 +214,18 @@ class Settings(BaseSettings):
     # 第三方 payload 是不可信输入，进入 Run 目标前必须截断并显式围栏。
     webhook_payload_context_max_chars: int = 2_000
 
+    # ── 治理与多租户（Phase 8）─────────────────────────────────
+    # 平台管理员引导白名单：逗号分隔的用户 ID（容忍空格）；登录时据此授予
+    # platform_admin 角色，取代散落的 is_admin 判断。
+    platform_admin_user_ids: str = ""
+    # 成本唯一真源是 CNY（model_prices 版本化落库）；USD 指标按该汇率折算展示。
+    fx_cny_per_usd: float = 7.2
+    # Agent 单次 Run 的默认预算兜底：policy / user_budgets / automation 均未配置时生效。
+    agent_default_max_tokens: int = 200_000
+    agent_default_max_cost_cny: float = 10.0
+    agent_default_max_duration_seconds: int = 900
+    # 同一 Run 恢复重投的最大次数，超过后置 failed 并推入 DLQ，禁止自动重放。
+    agent_max_reenqueue: int = 3
+
 
 settings = Settings()  # type: ignore[call-arg]

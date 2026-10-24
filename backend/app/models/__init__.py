@@ -65,6 +65,7 @@ from app.models.skill import (
     SkillVersion,
     SkillVersionStatus,
 )
+from app.models.tenant import Tenant, TenantKind
 from app.models.tool_runtime import (
     Artifact,
     ArtifactKind,
@@ -161,4 +162,6 @@ __all__ = [
     "ArtifactKind",
     "McpServer",
     "McpServerStatus",
+    "Tenant",
+    "TenantKind",
 ]
