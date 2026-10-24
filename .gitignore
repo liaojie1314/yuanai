@@ -28,6 +28,7 @@ build/
 
 # 工具目录
 .claude/
+.zcode/
 .design/
 .mimosa/
 
