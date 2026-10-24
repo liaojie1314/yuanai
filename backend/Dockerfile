@@ -5,11 +5,22 @@
 # 迁移用镜像内的 alembic：docker run ... alembic upgrade head
 
 # ---------- 依赖与项目安装 ----------
+# base 与 Python 包索引可通过 --build-arg 覆盖（网络受限地区：
+#   --build-arg PYTHON_IMAGE=docker.1ms.run/library/python:3.12-slim-bookworm
+#   --build-arg UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+#   --build-arg APT_MIRROR=mirrors.tuna.tsinghua.edu.cn）
 # uv 版本与 .github/workflows/ci.yml 的 UV_VERSION 保持一致
-FROM ghcr.io/astral-sh/uv:0.11.3-python3.12-bookworm-slim AS builder
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 
-ENV UV_COMPILE_BYTECODE=1 \
+FROM ${PYTHON_IMAGE} AS builder
+
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+ENV UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX} \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
+
+RUN pip install --no-cache-dir -i ${UV_DEFAULT_INDEX} uv==0.11.3
 
 WORKDIR /app
 
@@ -23,10 +34,12 @@ COPY alembic.ini pyproject.toml ./
 RUN uv sync --frozen --no-dev
 
 # ---------- 运行时 ----------
-FROM python:3.12-slim-bookworm
+FROM ${PYTHON_IMAGE}
 
+ARG APT_MIRROR=deb.debian.org
 # curl 供 HEALTHCHECK 使用；tzdata 供容器内时间戳正确
-RUN apt-get update \
+RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
  && apt-get install -y --no-install-recommends curl tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --shell /usr/sbin/nologin yuanai
