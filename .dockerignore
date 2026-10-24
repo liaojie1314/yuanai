@@ -1,0 +1,21 @@
+# Docker 构建上下文排除项（web 镜像以仓库根为上下文）
+.git
+.mimosa
+.codex
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+**/coverage
+**/test-results
+**/playwright-report
+backend/.venv
+backend/uploads
+backend/uploads-test
+apps/mobile/android
+apps/mobile/ios
+apps/mobile/.expo
+apps/desktop/out
+apps/desktop/release
+*.log
