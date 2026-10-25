@@ -41,6 +41,7 @@ from app.services.agent.approval_service import (
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
 from app.services.assistant_service import ensure_default_assistant
+from app.services.governance import audit_service
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import ToolRuntimeService
 from app.tools.builtin import build_phase6_registry
@@ -88,9 +89,7 @@ async def create_assistant(
 
 
 @router.get("/assistants", response_model=list[AssistantResponse])
-async def list_assistants(
-    current_user: CurrentUser, db: DB, ctx: TenantContext
-) -> list[Assistant]:
+async def list_assistants(current_user: CurrentUser, db: DB, ctx: TenantContext) -> list[Assistant]:
     # 懒建一处覆盖全部建用户路径（注册 / OAuth / 扫码）与存量用户，
     # 新用户据此开箱即有助理，而不是对着空列表无从下手。
     await ensure_default_assistant(user_id=current_user.id, tenant_id=ctx[0], db=db)
@@ -188,6 +187,17 @@ async def create_run(
         await _enqueue_run(current_user.id, existing.id)
         return existing
     await db.refresh(run)
+    await audit_service.record(
+        db,
+        action="agent.run.create",
+        actor=current_user,
+        tenant_id=ctx[0],
+        resource_type="agent_run",
+        resource_id=str(run.id),
+        outcome="success",
+        detail={"assistant": str(run.assistant_id), "model": run.model},
+    )
+    await db.commit()
     await _enqueue_run(current_user.id, run.id)
     return run
 

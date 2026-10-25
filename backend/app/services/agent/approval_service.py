@@ -15,6 +15,7 @@ from app.core.metrics import AGENT_APPROVAL_WAIT_SECONDS
 from app.models.agent_run import AgentRun, AgentRunStatus, AgentStep, AgentStepKind, AgentStepStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
+from app.services.governance import audit_service
 
 
 class ApprovalDecision(StrEnum):
@@ -136,6 +137,16 @@ class ApprovalService:
         if db is not None:
             db.add(request)
             await db.flush()
+            await audit_service.record(
+                db,
+                action="approval.create",
+                actor_user_id=run.user_id,
+                tenant_id=run.tenant_id,
+                resource_type="approval",
+                resource_id=str(request.id),
+                outcome="success",
+                detail={"tool": tool_name, "risk": request.risk_level.value},
+            )
         return request
 
     async def create_tool_request(
@@ -174,6 +185,16 @@ class ApprovalService:
         self._memory[request.id] = request
         db.add(request)
         await db.flush()
+        await audit_service.record(
+            db,
+            action="approval.create",
+            actor_user_id=user_id,
+            tenant_id=tenant_id,
+            resource_type="approval",
+            resource_id=str(request.id),
+            outcome="success",
+            detail={"tool": tool_name, "risk": request.risk_level.value},
+        )
         return request
 
     async def decide(
@@ -213,6 +234,16 @@ class ApprovalService:
         _record_approval_wait(request, now)
         if db is not None:
             await db.flush()
+            await audit_service.record(
+                db,
+                action="approval.decide",
+                actor_user_id=user_id,
+                tenant_id=request.tenant_id,
+                resource_type="approval",
+                resource_id=str(request.id),
+                outcome="success",
+                detail={"decision": resolved.value, "tool": request.tool_name},
+            )
         return request
 
     async def approve(

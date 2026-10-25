@@ -1,0 +1,143 @@
+"""审计服务：哈希链唯一写入口。
+
+并发写依赖事务级咨询锁（pg_advisory_xact_lock）串行化 append，
+验证用 verify_chain 全量重算；任何伪造或篡改都会破坏链。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.audit import AuditEvent, AuditOutcome
+from app.models.user import User
+
+GENESIS_HASH = "0" * 64
+# 审计链串行化用的事务级咨询锁键（任意固定 bigint，避免与他人撞库）
+_CHAIN_LOCK_KEY = 730817
+
+
+def canonical_fields(
+    *,
+    prev_hash: str,
+    action: str,
+    actor_user_id: str | None,
+    tenant_id: str | None,
+    resource_type: str = "",
+    resource_id: str | None = None,
+    outcome: str = "success",
+    detail: dict[str, object] | None = None,
+    occurred_at: str,
+) -> dict[str, Any]:
+    """返回参与哈希计算的字段（键序无关，verify_chain 重算不漂移）。"""
+
+    return {
+        "action": action,
+        "actor_user_id": actor_user_id,
+        "tenant_id": tenant_id,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
+        "outcome": outcome,
+        "detail": detail or {},
+        "occurred_at": occurred_at,
+        "prev_hash": prev_hash,
+    }
+
+
+def hash_event(fields: dict[str, Any]) -> str:
+    """对规范化字段计算 sha256 哈希。"""
+
+    payload = json.dumps(fields, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256((fields["prev_hash"] + payload).encode()).hexdigest()
+
+
+async def record(
+    db: AsyncSession,
+    *,
+    action: str,
+    actor: User | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    actor_role: str | None = None,
+    tenant_id: uuid.UUID | None = None,
+    resource_type: str = "",
+    resource_id: str | None = None,
+    outcome: AuditOutcome | str = AuditOutcome.success,
+    detail: dict[str, object] | None = None,
+) -> None:
+    """在当前事务内追加一条审计事件（不 commit，由调用方事务边界收口）。
+
+    actor 优先取 User 对象（带出 role/tenant）；service 层只有 id 时传
+    actor_user_id。事务级咨询锁保证并发 append 串行化：同一时刻只有一个
+    事务能读到「真链尾」并写入下一条。
+    """
+
+    outcome_value = outcome.value if isinstance(outcome, AuditOutcome) else str(outcome)
+    occurred_at = datetime.now(UTC)
+    effective_actor_id = actor.id if actor is not None else actor_user_id
+    effective_tenant_id = (
+        tenant_id if tenant_id is not None else (actor.tenant_id if actor else None)
+    )
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CHAIN_LOCK_KEY})
+    # 走 execute 而非 scalar：不给其他服务的 scalar 断言（如审批行锁测试）添噪音
+    last_result = await db.execute(text("SELECT hash FROM audit_events ORDER BY id DESC LIMIT 1"))
+    last = last_result.scalar()
+    prev_hash = last if isinstance(last, str) else GENESIS_HASH
+    fields = canonical_fields(
+        prev_hash=prev_hash,
+        action=action,
+        actor_user_id=str(effective_actor_id) if effective_actor_id is not None else None,
+        tenant_id=str(effective_tenant_id) if effective_tenant_id is not None else None,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        outcome=outcome_value,
+        detail=detail,
+        occurred_at=occurred_at.isoformat(),
+    )
+    db.add(
+        AuditEvent(
+            occurred_at=occurred_at,
+            actor_user_id=effective_actor_id,
+            actor_role=actor.role if actor is not None else actor_role,
+            tenant_id=effective_tenant_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            outcome=outcome_value,
+            detail=detail,
+            prev_hash=prev_hash,
+            hash=hash_event(fields),
+        )
+    )
+    await db.flush()
+
+
+async def verify_chain(db: AsyncSession, limit: int | None = None) -> bool:
+    """按 id 序重算整条哈希链；任何一环对不上即返回 False。"""
+
+    stmt = select(AuditEvent).order_by(AuditEvent.id.asc())
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    result = await db.execute(stmt)
+    prev_hash = GENESIS_HASH
+    for row in result.scalars():
+        fields = canonical_fields(
+            prev_hash=row.prev_hash,
+            action=row.action,
+            actor_user_id=str(row.actor_user_id) if row.actor_user_id is not None else None,
+            tenant_id=str(row.tenant_id) if row.tenant_id is not None else None,
+            resource_type=row.resource_type,
+            resource_id=row.resource_id,
+            outcome=row.outcome,
+            detail=row.detail,
+            occurred_at=row.occurred_at.isoformat(),
+        )
+        if row.prev_hash != prev_hash or hash_event(fields) != row.hash:
+            return False
+        prev_hash = row.hash
+    return True

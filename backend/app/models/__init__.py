@@ -9,6 +9,7 @@ from app.models.agent_run import (
 )
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.assistant import Assistant, AssistantAutonomyLevel
+from app.models.audit import AuditEvent, AuditOutcome
 from app.models.automation import (
     Automation,
     AutomationRun,
@@ -166,6 +167,8 @@ __all__ = [
     "McpServerStatus",
     "Tenant",
     "TenantKind",
+    "AuditEvent",
+    "AuditOutcome",
     "FeatureFlag",
     "SafetyEvent",
     "SafetySeverity",

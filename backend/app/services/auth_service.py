@@ -25,6 +25,7 @@ from app.schemas.auth import (
     UserStatsResponse,
 )
 from app.services import verify_code_service
+from app.services.governance import audit_service
 from app.services.governance.tenant_service import (
     ensure_personal_tenant,
     ensure_platform_admin,
@@ -55,7 +56,7 @@ async def register(req: RegisterRequest, db: AsyncSession) -> AuthResponse:
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    return await build_auth_response(user, db)
+    return await build_auth_response(user, db, audit_action="auth.register")
 
 
 async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
@@ -67,12 +68,26 @@ async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
+        await audit_service.record(
+            db,
+            action="auth.login",
+            actor=user if user is not None and user.hashed_password else None,
+            tenant_id=user.tenant_id if user is not None else None,
+            resource_type="user",
+            resource_id=str(user.id) if user is not None else "unknown",
+            outcome="failure",
+            detail={"reason": "INVALID_CREDENTIALS"},
+        )
+        await db.commit()
         raise ValueError("INVALID_CREDENTIALS")
     return await build_auth_response(user, db)
 
 
-async def refresh_token(token: str) -> str:
-    """用 refresh token 换取新的 access token。"""
+async def refresh_token(token: str, db: AsyncSession | None = None) -> str:
+    """用 refresh token 换取新的 access token。
+
+    传入 db 时记录审计事件（成功与失败都记，actor 未知以 None 落链）。
+    """
     payload = decode_token(token)
     if payload.get("type") != "refresh":
         raise ValueError("Invalid token type")
@@ -86,14 +101,42 @@ async def refresh_token(token: str) -> str:
     )
     stored = await redis_client.get(key)
     if stored != token:
+        if db is not None:
+            await audit_service.record(
+                db,
+                action="auth.refresh",
+                resource_type="session",
+                resource_id=str(user_id),
+                outcome="failure",
+                detail={"reason": "REFRESH_TOKEN_REVOKED"},
+            )
+            await db.commit()
         raise ValueError("Refresh token revoked")
 
+    if db is not None:
+        await audit_service.record(
+            db,
+            action="auth.refresh",
+            resource_type="session",
+            resource_id=str(user_id),
+            outcome="success",
+        )
+        await db.commit()
     return create_access_token(str(user_id))
 
 
-async def logout(user_id: uuid.UUID) -> None:
-    """撤销该用户在所有设备上的 refresh token。"""
+async def logout(user_id: uuid.UUID, db: AsyncSession | None = None) -> None:
+    """撤销该用户在所有设备上的 refresh token，并记录审计。"""
     await _revoke_refresh_sessions(user_id)
+    if db is not None:
+        await audit_service.record(
+            db,
+            action="auth.logout",
+            resource_type="user",
+            resource_id=str(user_id),
+            outcome="success",
+        )
+        await db.commit()
 
 
 async def get_stats(user_id: uuid.UUID, db: AsyncSession) -> UserStatsResponse:
@@ -170,12 +213,14 @@ async def delete_account(user: User, db: AsyncSession) -> None:
     await db.commit()
 
 
-async def build_auth_response(user: User, db: AsyncSession) -> AuthResponse:
+async def build_auth_response(
+    user: User, db: AsyncSession, *, audit_action: str = "auth.login"
+) -> AuthResponse:
     """构建 AuthResponse 并将当前登录会话的 refresh token 存入 Redis。
 
     注册、登录、OAuth 回调、Google 原生、扫码兑换等所有发 token 的成功路径
     都汇聚到这里，借此统一做治理收口：personal 租户懒建（幂等，存量用户在
-    下次登录时自动补齐）与平台管理员白名单授予（spec §5.1 引导语义）。
+    下次登录时自动补齐）、平台管理员白名单授予与认证事件审计。
     """
     await ensure_personal_tenant(db, user)
     await ensure_platform_admin(db, user)
@@ -192,6 +237,18 @@ async def build_auth_response(user: User, db: AsyncSession) -> AuthResponse:
         settings.refresh_token_expire_days * 86400,
         token,
     )
+
+    await audit_service.record(
+        db,
+        action=audit_action,
+        actor=user,
+        tenant_id=user.tenant_id,
+        resource_type="user",
+        resource_id=str(user.id),
+        outcome="success",
+        detail={"method": audit_action.rsplit(".", 1)[-1]},
+    )
+    await db.commit()
 
     return AuthResponse(
         access_token=access_token,

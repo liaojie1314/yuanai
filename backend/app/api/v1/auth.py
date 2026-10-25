@@ -106,9 +106,9 @@ async def login(req: LoginRequest, db: DB) -> AuthResponse:
 
 
 @router.post("/refresh")
-async def refresh(req: RefreshRequest) -> dict[str, str]:
+async def refresh(req: RefreshRequest, db: DB) -> dict[str, str]:
     try:
-        access_token = await auth_service.refresh_token(req.refresh_token)
+        access_token = await auth_service.refresh_token(req.refresh_token, db)
         return {"access_token": access_token, "token_type": "bearer"}
     except ValueError as e:
         raise HTTPException(
@@ -117,8 +117,8 @@ async def refresh(req: RefreshRequest) -> dict[str, str]:
 
 
 @router.post("/logout", status_code=200)
-async def logout(current_user: CurrentUser) -> dict[str, str]:
-    await auth_service.logout(current_user.id)
+async def logout(current_user: CurrentUser, db: DB) -> dict[str, str]:
+    await auth_service.logout(current_user.id, db)
     return {"message": "已退出登录"}
 
 

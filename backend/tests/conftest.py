@@ -73,7 +73,7 @@ _TRUNCATE_SQL = text(
     "skill_evaluations, skill_installations, skill_versions, skills, "
     "automation_runs, automation_triggers, automations, webhook_endpoints, "
     "agent_events, agent_steps, approval_requests, agent_runs, assistants, "
-    "feature_flags, safety_events, "
+    "feature_flags, safety_events, audit_events, "
     "tenants, users "
     "RESTART IDENTITY CASCADE"
 )
@@ -116,6 +116,23 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
             await conn.run_sync(Base.metadata.create_all)
+            # 审计表不可变触发器同样只存在于迁移里，这里手动补齐（与 z3f4a5b6c7d8 一致）
+            await conn.execute(
+                text(
+                    "CREATE OR REPLACE FUNCTION audit_events_immutable() RETURNS trigger AS $$ "
+                    "BEGIN RAISE EXCEPTION 'audit_events is append-only'; END; "
+                    "$$ LANGUAGE plpgsql"
+                )
+            )
+            await conn.execute(
+                text("DROP TRIGGER IF EXISTS audit_events_immutable ON audit_events")
+            )
+            await conn.execute(
+                text(
+                    "CREATE TRIGGER audit_events_immutable BEFORE UPDATE OR DELETE ON audit_events "
+                    "FOR EACH ROW EXECUTE FUNCTION audit_events_immutable()"
+                )
+            )
         await engine.dispose()
 
     asyncio.run(_create())

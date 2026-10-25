@@ -45,6 +45,7 @@ from app.models.tool_runtime import (
     ToolExecutionStatus,
 )
 from app.services.agent.approval_service import ApprovalService, payload_hash, sanitize_arguments
+from app.services.governance import audit_service
 from app.services.secret_store import SecretStore, SecretStoreUnavailableError
 from app.services.storage_service import storage
 from app.services.tools.mcp_stdio import (
@@ -331,6 +332,17 @@ def _artifact_kind(mime_type: str) -> ArtifactKind:
     if "json" in mime_type or mime_type.startswith("text/"):
         return ArtifactKind.document
     return ArtifactKind.archive
+
+
+# 高风险工具等级：这类等级的调用除执行审计快照外还要进审计哈希链
+HIGH_RISK_TOOL_LEVELS = frozenset(
+    {
+        ToolRisk.external_side_effect,
+        ToolRisk.destructive,
+        ToolRisk.financial,
+        ToolRisk.privileged,
+    }
+)
 
 
 def catalog_item(spec: ToolSpec) -> dict[str, object]:
@@ -1392,6 +1404,18 @@ class ToolRuntimeService:
             execution.id, validated_arguments
         )
         await db.flush()
+        # 高风险（外部副作用/破坏性/资金/特权）调用进审计链；detail 只带参数摘要哈希
+        if spec.risk_level in HIGH_RISK_TOOL_LEVELS:
+            await audit_service.record(
+                db,
+                action="tool.high_risk_call",
+                actor_user_id=user_id,
+                tenant_id=tenant_id,
+                resource_type="tool_execution",
+                resource_id=str(execution.id),
+                outcome="success",
+                detail={"tool": tool_name, "arguments_hash": argument_hash},
+            )
         return execution
 
     async def start_execution(self, execution: ToolExecution, *, db: AsyncSession) -> None:
