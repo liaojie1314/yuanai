@@ -23,7 +23,7 @@ async def _assistant(db: AsyncSession, user: User) -> Assistant:
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="默认",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)

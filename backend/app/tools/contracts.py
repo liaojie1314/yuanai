@@ -113,6 +113,8 @@ class ToolSpec(BaseModel):
     input_schema: dict[str, object]
     output_schema: dict[str, object] | None = None
     risk_level: ToolRisk
+    # 该工具允许处理的最高数据分级（phase-8 §10）；policy ceiling 超过即拒绝
+    data_classification: Literal["public", "personal", "sensitive", "restricted"] = "personal"
     execution_location: Literal["cloud", "desktop", "either"]
     timeout_seconds: int = Field(default=30, ge=0, le=300)
     idempotent: bool = True

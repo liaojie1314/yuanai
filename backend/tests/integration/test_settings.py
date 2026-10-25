@@ -171,7 +171,7 @@ class TestClearAllConversations:
                 Conversation(
                     user_id=test_user.id,
                     tenant_id=test_user.tenant_id,
-                    model="gpt-4o",
+                    model="agnes-2.5-flash",
                     title=f"待清空 {i}",
                 )
             )
@@ -216,7 +216,7 @@ class TestClearAllConversations:
             Conversation(
                 user_id=test_user.id,
                 tenant_id=test_user.tenant_id,
-                model="gpt-4o",
+                model="agnes-2.5-flash",
                 title="mine",
             )
         )
@@ -224,7 +224,7 @@ class TestClearAllConversations:
             Conversation(
                 user_id=other.id,
                 tenant_id=other.tenant_id,
-                model="gpt-4o",
+                model="agnes-2.5-flash",
                 title="other",
             )
         )

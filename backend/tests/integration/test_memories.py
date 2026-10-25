@@ -25,7 +25,7 @@ async def _assistant(db, user) -> Assistant:
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="测试助理1",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -60,7 +60,7 @@ async def test_memory_lifecycle_is_authenticated_and_tenant_scoped(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="默认助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     other = User(

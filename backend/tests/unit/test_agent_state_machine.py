@@ -54,11 +54,11 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="默认",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     other_assistant = Assistant(
-        user_id=other_user.id, name="另一个", default_model="test-model", is_default=True
+        user_id=other_user.id, name="另一个", default_model="agnes-2.5-flash", is_default=True
     )
     db.add(other_user)
     # 助理行要求租户非空：第二个用户先绑租户
@@ -75,7 +75,7 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         idempotency_key="same-key",
     )
     db.add(run)
@@ -112,7 +112,7 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="重复",
-        model="test-model",
+        model="agnes-2.5-flash",
         idempotency_key="same-key",
     )
     db.add(duplicate)

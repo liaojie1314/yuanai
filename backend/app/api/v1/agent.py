@@ -41,7 +41,8 @@ from app.services.agent.approval_service import (
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
 from app.services.assistant_service import ensure_default_assistant
-from app.services.governance import audit_service
+from app.services.governance import audit_service, model_registry_service
+from app.services.governance import policy_service as governance_policy
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import ToolRuntimeService
 from app.tools.builtin import build_phase6_registry
@@ -158,12 +159,24 @@ async def create_run(
         if existing is not None:
             await _enqueue_run(current_user.id, existing.id)
             return existing
+    requested_model = req.model or assistant.default_model
+    try:
+        actual_model, _fallback_reason = await model_registry_service.resolve_model(
+            db, requested_model, current_user
+        )
+    except model_registry_service.ModelGovernanceError as error:
+        raise HTTPException(
+            status_code=409, detail={"code": error.code, "message": str(error)}
+        ) from error
+    effective_policy = await governance_policy.resolve(db, ctx[0], current_user.id, assistant.id)
     run = AgentRun(
         user_id=current_user.id,
         tenant_id=ctx[0],
         assistant_id=assistant.id,
         goal=req.goal,
-        model=req.model or assistant.default_model,
+        model=actual_model,
+        requested_model=requested_model,
+        policy_version_ids=effective_policy.source_version_ids or None,
         conversation_id=req.conversation_id,
         parent_run_id=req.parent_run_id,
         max_steps=req.max_steps,

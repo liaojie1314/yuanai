@@ -33,9 +33,7 @@ MRR_FLOOR = 0.80
 CITATION_FLOOR = 1.0
 
 
-def _memory_row(
-    entry: EvalMemory, *, user: User, assistant_id: uuid.UUID
-) -> Memory:
+def _memory_row(entry: EvalMemory, *, user: User, assistant_id: uuid.UUID) -> Memory:
     """把一条评测语料落成 active 记忆，来源字段齐备以便校验引用可解析。"""
 
     return Memory(
@@ -58,7 +56,7 @@ async def _seed_corpus(db: AsyncSession, user: User) -> tuple[Assistant, dict[uu
     """写入固定语料，返回归属助理与 id 到语料 key 的反查表。"""
 
     assistant = Assistant(
-        user_id=user.id, tenant_id=user.tenant_id, name="评测助理", default_model="test-model"
+        user_id=user.id, tenant_id=user.tenant_id, name="评测助理", default_model="agnes-2.5-flash"
     )
     db.add(assistant)
     await db.flush()

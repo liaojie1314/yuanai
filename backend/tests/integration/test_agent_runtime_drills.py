@@ -28,6 +28,17 @@ from tests.conftest import TestSessionLocal
 from tests.support.agent_fault_worker import IsolatedAgentQueue, append_record, claim_side_effect
 
 
+async def _no_waiting_budget():
+    """单元测试占位：无 waiting_budget Run。"""
+    return
+    yield  # pragma: no cover
+
+
+async def _always_false() -> bool:
+    """单元测试占位：waiting_budget 永不释放。"""
+    return False
+
+
 @pytest.mark.asyncio
 async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apart(
     client: AsyncClient,
@@ -42,7 +53,7 @@ async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apar
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="Recovery drill assistant",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -52,7 +63,7 @@ async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apar
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="验证事件恢复",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.succeeded,
     )
     db.add(run)
@@ -64,7 +75,7 @@ async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apar
             run_id=run.id,
             sequence=1,
             event_type="run_started",
-            payload={"model": "test-model"},
+            payload={"model": "agnes-2.5-flash"},
             created_at=disconnected_at,
         ),
         AgentEvent(
@@ -184,7 +195,13 @@ async def test_forced_worker_exit_recovers_without_repeating_claimed_side_effect
         assert await queue.lease_owner(tenant_id, run_id) == "fault-injection-worker"
 
         await client.delete(queue.lease_key(tenant_id, run_id))
-        recovery = RecoveryWorker(queue, list_running=list_running, requeue=requeue)
+        recovery = RecoveryWorker(
+            queue,
+            list_running=list_running,
+            requeue=requeue,
+            list_waiting_budget=lambda: _no_waiting_budget(),
+            release_waiting_budget=lambda t, r: _always_false(),
+        )
         assert await recovery.recover_once() == 1
         assert statuses[run_id] is AgentRunStatus.queued
 

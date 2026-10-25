@@ -287,9 +287,7 @@ async def test_redis_version_bump_invalidates_local_cache(
 
     # 模拟另一进程：用独立会话直接改库并 bump 版本键（不经过本进程写路径）
     async with TestSessionLocal() as other_session:
-        row = await other_session.scalar(
-            select(FeatureFlag).where(FeatureFlag.key == "feat.cross")
-        )
+        row = await other_session.scalar(select(FeatureFlag).where(FeatureFlag.key == "feat.cross"))
         assert row is not None
         row.enabled = False
         await other_session.commit()

@@ -120,7 +120,10 @@ async def test_find_duplicate_matches_normalized_content(db: AsyncSession, test_
     """标点和空白差异不应产生重复记忆。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -149,7 +152,10 @@ async def test_find_conflict_only_looks_at_active_memories_on_the_same_subject(
     """冲突检测按 subject 匹配，且只与 active 记忆比较。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -201,7 +207,7 @@ async def test_run_extraction_routes_style_corrections_to_persona_candidates(
     await ensure_personal_tenant(db, user)
     await db.flush()
     assistant = Assistant(
-        user_id=user.id, tenant_id=user.tenant_id, name="助理", default_model="test-model"
+        user_id=user.id, tenant_id=user.tenant_id, name="助理", default_model="agnes-2.5-flash"
     )
     db.add(assistant)
     await db.flush()
@@ -210,7 +216,7 @@ async def test_run_extraction_routes_style_corrections_to_persona_candidates(
         tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="帮我改一下说话方式",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.succeeded,
     )
     db.add(run)

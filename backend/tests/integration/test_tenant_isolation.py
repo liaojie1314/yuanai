@@ -82,9 +82,7 @@ class TestTenantIdFilledOnCreate:
         """创建 Agent Run 落库后 tenant_id 等于创建者租户。"""
 
         assert test_user.tenant_id is not None
-        assistants = await client.get(
-            "/api/v1/agent/assistants", headers=_headers_for(test_user)
-        )
+        assistants = await client.get("/api/v1/agent/assistants", headers=_headers_for(test_user))
         assert assistants.status_code == status.HTTP_200_OK, assistants.text
         assistant_id = assistants.json()[0]["id"]
 
@@ -107,9 +105,7 @@ class TestTenantIdFilledOnCreate:
         """手动创建记忆落库后 tenant_id 等于创建者租户。"""
 
         assert test_user.tenant_id is not None
-        assistants = await client.get(
-            "/api/v1/agent/assistants", headers=_headers_for(test_user)
-        )
+        assistants = await client.get("/api/v1/agent/assistants", headers=_headers_for(test_user))
         assistant_id = assistants.json()[0]["id"]
 
         response = await client.post(
@@ -162,9 +158,7 @@ class TestTenantIdFilledOnCreate:
 class TestCrossTenantIsolation:
     """直接写库构造跨租户行后，API 一律 404：直查表与父表派生子表都覆盖。"""
 
-    async def _cross_tenant_fixture(
-        self, db: AsyncSession
-    ) -> tuple[User, Conversation, Message]:
+    async def _cross_tenant_fixture(self, db: AsyncSession) -> tuple[User, Conversation, Message]:
         """租户 B 的会话与其子消息；A 的请求对它们必须全部不可达。"""
 
         owner = await _make_user(db, "crossb")
@@ -210,9 +204,7 @@ class TestCrossTenantIsolation:
 
         owner = await _make_user(db, "crossb2")
         assert owner.tenant_id is not None
-        assistants = await client.get(
-            "/api/v1/agent/assistants", headers=_headers_for(owner)
-        )
+        assistants = await client.get("/api/v1/agent/assistants", headers=_headers_for(owner))
         assistant_id = assistants.json()[0]["id"]
         run = AgentRun(
             user_id=owner.id,
@@ -224,9 +216,7 @@ class TestCrossTenantIsolation:
         db.add(run)
         await db.commit()
 
-        detail = await client.get(
-            f"/api/v1/agent/runs/{run.id}", headers=_headers_for(test_user)
-        )
+        detail = await client.get(f"/api/v1/agent/runs/{run.id}", headers=_headers_for(test_user))
         assert detail.status_code == status.HTTP_404_NOT_FOUND
         steps = await client.get(
             f"/api/v1/agent/runs/{run.id}/steps", headers=_headers_for(test_user)
@@ -242,9 +232,7 @@ class TestCrossTenantIsolation:
 
         owner = await _make_user(db, "crossb3")
         assert owner.tenant_id is not None
-        assistants = await client.get(
-            "/api/v1/agent/assistants", headers=_headers_for(owner)
-        )
+        assistants = await client.get("/api/v1/agent/assistants", headers=_headers_for(owner))
         assistant_id = assistants.json()[0]["id"]
         db.add(
             Memory(

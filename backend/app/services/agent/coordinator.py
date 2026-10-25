@@ -48,7 +48,7 @@ from app.services.agent.context_builder import AgentContextBuilder
 from app.services.agent.errors import AgentCoordinatorError, AgentErrorCode
 from app.services.agent.event_service import EventStore
 from app.services.agent.metrics import AgentMetrics
-from app.services.agent.policy import PolicyEngine
+from app.services.agent.policy import PolicyDecision, PolicyEngine
 from app.services.ai_service import (
     ContentDelta,
     ModelEvent,
@@ -59,6 +59,8 @@ from app.services.ai_service import (
     UsageDelta,
     maybe_embed_text,
 )
+from app.services.governance import cost_service, model_registry_service
+from app.services.governance import policy_service as governance_policy
 from app.services.governance.flag_service import is_tool_disabled, record_safety_event
 from app.services.knowledge_service import search_accessible_knowledge
 from app.services.memory_retrieval import (
@@ -105,10 +107,10 @@ class ModelStream(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class CoordinatorBudget:
-    """一次 Run 的 token、成本和墙钟时间预算。"""
+    """一次 Run 的 token、成本（CNY，唯一真源）和墙钟时间预算。"""
 
     max_tokens: int | None = None
-    max_cost_usd: Decimal | None = None
+    max_cost_cny: Decimal | None = None
     max_duration_seconds: float | None = 300.0
 
 
@@ -158,6 +160,8 @@ class AgentCoordinator:
         self._context_builder = context_builder or AgentContextBuilder(self._policy)
         self._event_store = event_store
         self._budget = budget or CoordinatorBudget()
+        self._prices: dict[str, float | None] | None = None
+        self._effective_policy: governance_policy.EffectivePolicy | None = None
         self._max_model_retries = max_model_retries
         self._model_timeout_seconds = model_timeout_seconds
         self._tool_timeout_seconds = tool_timeout_seconds
@@ -181,7 +185,16 @@ class AgentCoordinator:
 
         started = time.monotonic()
         tokens_before = (run.input_tokens or 0, run.output_tokens or 0)
-        cost_before = run.estimated_cost_usd or Decimal("0")
+        cost_before = run.estimated_cost_cny or Decimal("0")
+        if db is not None:
+            self._prices = await model_registry_service.price_for(db, run.model)
+            # 解析策略供 Step 判定；版本钉住在 Run 创建时完成（api/v1/agent.py）
+            self._effective_policy = await governance_policy.resolve(
+                db, run.tenant_id, run.user_id, run.assistant_id
+            )
+        else:
+            self._prices = None
+            self._effective_policy = None
         result = await self._run_bounded_loop(
             run,
             started=started,
@@ -201,6 +214,15 @@ class AgentCoordinator:
             cost_before=cost_before,
         )
         return result
+
+    def _pinned_policy_version(self) -> int | None:
+        """取钉住策略里最具体层级的版本号；无策略返回 None。"""
+
+        ids = self._effective_policy.source_version_ids if self._effective_policy else {}
+        for scope in ("assistant", "user", "tenant", "platform"):
+            if scope in ids:
+                return ids[scope]
+        return None
 
     def _record_run_metrics(
         self,
@@ -225,9 +247,11 @@ class AgentCoordinator:
             AGENT_TOKENS_TOTAL.inc(input_delta, model=run.model, direction="input")
         if output_delta:
             AGENT_TOKENS_TOTAL.inc(output_delta, model=run.model, direction="output")
-        cost_delta = (run.estimated_cost_usd or Decimal("0")) - cost_before
+        cost_delta = (run.estimated_cost_cny or Decimal("0")) - cost_before
         if cost_delta > 0:
-            AGENT_ESTIMATED_COST_USD.inc(float(cost_delta), model=run.model)
+            AGENT_ESTIMATED_COST_USD.inc(
+                cost_service.cny_to_usd_metrics(cost_delta), model=run.model
+            )
         if result.status in TERMINAL_RUN_STATUSES:
             AGENT_RUN_DURATION_SECONDS.observe(duration)
             AGENT_STEPS_PER_RUN.observe(run.current_step or 0)
@@ -257,6 +281,7 @@ class AgentCoordinator:
         run.input_tokens = run.input_tokens or 0
         run.output_tokens = run.output_tokens or 0
         run.estimated_cost_usd = run.estimated_cost_usd or Decimal("0")
+        run.estimated_cost_cny = run.estimated_cost_cny or Decimal("0")
         if max_steps <= 0:
             return self._failure(run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽")
         run.status = AgentRunStatus.running
@@ -292,7 +317,7 @@ class AgentCoordinator:
         while True:
             if await self._is_cancelled(cancellation):
                 return self._finish(run, AgentRunStatus.cancelled, AgentErrorCode.AGENT_CANCELLED)
-            budget_error = self._budget_error(started, total_tokens, run.estimated_cost_usd)
+            budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
                 return self._failure(run, budget_error, "Agent 预算已耗尽")
             if run.current_step >= max_steps:
@@ -319,6 +344,8 @@ class AgentCoordinator:
             round_content = ""
             round_thinking = ""
             round_tokens = 0
+            round_input = 0
+            round_output = 0
             for event in events:
                 if isinstance(event, ContentDelta):
                     round_content += event.token
@@ -326,6 +353,8 @@ class AgentCoordinator:
                     round_thinking += getattr(event, "token", "")
                 elif isinstance(event, UsageDelta):
                     round_tokens += event.total_tokens
+                    round_input += event.input_tokens
+                    round_output += event.output_tokens
                     run.input_tokens += event.input_tokens
                     run.output_tokens += event.output_tokens
                 elif isinstance(event, ToolCallStart):
@@ -348,7 +377,10 @@ class AgentCoordinator:
                         return self._failure(run, AgentErrorCode.MODEL_FAILED, event.message)
                     return self._failure(run, self._model_error_code(event.code), event.message)
             total_tokens += round_tokens
-            budget_error = self._budget_error(started, total_tokens, run.estimated_cost_usd)
+            run.estimated_cost_cny = (
+                run.estimated_cost_cny or Decimal("0")
+            ) + cost_service.estimate_cny(self._prices, round_input, round_output)
+            budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
                 return self._failure(run, budget_error, "Agent 预算已耗尽")
             if round_content:
@@ -477,10 +509,20 @@ class AgentCoordinator:
                                 run_id=run.id,
                                 step_id=run.steps[-1].id,
                                 node_id=desktop_node_id,
+                                policy_version_id=self._pinned_policy_version(),
                             )
                     except ToolRuntimeError as error:
                         return self._failure(run, AgentErrorCode.TOOL_FAILED, str(error), error)
-                decision = self._policy.decide(spec)
+                if self._effective_policy is not None:
+                    allowed, deny_code = governance_policy.tool_decision(
+                        spec, self._effective_policy
+                    )
+                    if not allowed:
+                        decision = PolicyDecision(False, deny_code or "TOOL_DENIED")
+                    else:
+                        decision = self._policy.decide(spec)
+                else:
+                    decision = self._policy.decide(spec)
                 if not decision.allowed:
                     if approval_id is None:
                         approval_step = AgentStep(
@@ -803,7 +845,7 @@ class AgentCoordinator:
 
         if self._budget.max_tokens is not None and total_tokens >= self._budget.max_tokens:
             return AgentErrorCode.AGENT_TOKEN_BUDGET_EXCEEDED
-        if self._budget.max_cost_usd is not None and cost >= self._budget.max_cost_usd:
+        if self._budget.max_cost_cny is not None and cost >= self._budget.max_cost_cny:
             return AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED
         if (
             self._budget.max_duration_seconds is not None

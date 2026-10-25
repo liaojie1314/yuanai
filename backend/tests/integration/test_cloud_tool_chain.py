@@ -114,11 +114,11 @@ async def test_agent_completes_search_extract_analyze_report_chain(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="Cloud chain",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     conversation = Conversation(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, model="test-model"
+        user_id=test_user.id, tenant_id=test_user.tenant_id, model="agnes-2.5-flash"
     )
     db.add_all([assistant, conversation])
     await db.flush()
@@ -128,7 +128,7 @@ async def test_agent_completes_search_extract_analyze_report_chain(
         assistant_id=assistant.id,
         conversation_id=conversation.id,
         goal="搜索资料并生成报告",
-        model="test-model",
+        model="agnes-2.5-flash",
         max_steps=12,
     )
     db.add(run)

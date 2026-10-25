@@ -154,7 +154,7 @@ def test_render_metrics_declares_all_eight_phase5_metrics() -> None:
 async def test_coordinator_run_records_run_tool_and_token_metrics() -> None:
     """一次带工具调用的成功 Run 要同时记录终态、耗时、Step、工具与 token。"""
 
-    model = "metrics-test-model"
+    model = "metrics-agnes-2.5-flash"
     before = {
         "runs": metric_value(f'agent_runs_total{{status="succeeded",model="{model}"}}'),
         "tool": metric_value('agent_tool_calls_total{tool="echo",status="succeeded"}'),
@@ -218,7 +218,7 @@ async def test_approval_decision_records_wait_seconds() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="审批指标",
-        model="metrics-test-model",
+        model="metrics-agnes-2.5-flash",
         status=AgentRunStatus.waiting_approval,
     )
     step = AgentStep(id=uuid.uuid4(), run_id=run.id, sequence=1, kind=AgentStepKind.approval)

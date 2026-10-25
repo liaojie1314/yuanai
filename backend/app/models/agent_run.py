@@ -39,6 +39,7 @@ class AgentRunStatus(StrEnum):
     running = "running"
     waiting_approval = "waiting_approval"
     waiting_input = "waiting_input"
+    waiting_budget = "waiting_budget"
     succeeded = "succeeded"
     failed = "failed"
     cancelled = "cancelled"
@@ -103,12 +104,20 @@ class AgentRun(Base):
         index=True,
     )
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    # 用户请求的模型（与实际路由模型可能因 fallback 不同，phase-8 §5）
+    requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Run 启动时钉住的策略版本（{scope: policy_version_id}，phase-8 §6.2）
+    policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     max_steps: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=12)
     current_step: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     estimated_cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, default=Decimal("0")
+    )
+    # 成本唯一真源（CNY）；usd 列保留兼容但不再累加，指标在暴露时按汇率折算
+    estimated_cost_cny: Mapped[Decimal] = mapped_column(
         Numeric(12, 6), nullable=False, default=Decimal("0")
     )
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)

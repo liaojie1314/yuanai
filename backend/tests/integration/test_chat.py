@@ -31,7 +31,7 @@ class TestConversation:
     ) -> None:
         response = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "测试对话"},
+            json={"model": "agnes-2.5-flash", "title": "测试对话"},
             headers=auth_headers,
         )
         assert response.status_code == 201
@@ -39,7 +39,7 @@ class TestConversation:
         assert data["title"] == "测试对话"
         assert data["titleSource"] == "default"
         assert data["titleGeneratedAt"] is None
-        assert data["model"] == "gpt-4o"
+        assert data["model"] == "agnes-2.5-flash"
         assert data["isPinned"] is False
         assert "id" in data
 
@@ -48,7 +48,7 @@ class TestConversation:
     ) -> None:
         response = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         assert response.status_code == 201
@@ -68,7 +68,7 @@ class TestConversation:
     ) -> None:
         await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "列表测试"},
+            json={"model": "agnes-2.5-flash", "title": "列表测试"},
             headers=auth_headers,
         )
         response = await client.get("/api/v1/chat/conversations", headers=auth_headers)
@@ -81,7 +81,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "原标题"},
+            json={"model": "agnes-2.5-flash", "title": "原标题"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -102,7 +102,7 @@ class TestConversation:
         """模型选择必须保存到会话，供切换会话或另一端恢复。"""
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -124,7 +124,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -142,7 +142,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "待删除"},
+            json={"model": "agnes-2.5-flash", "title": "待删除"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -172,7 +172,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -196,7 +196,7 @@ class TestMessages:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -218,7 +218,7 @@ class TestStream:
         """首问应先同步更新标题，再在 Agnes 结果可用时通过 SSE 替换。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -244,7 +244,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "解释一下 async SQLAlchemy 的事务边界", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -266,7 +266,7 @@ class TestStream:
         """未配置 Agnes 或调用失败时，首问回退标题仍应保留且聊天成功。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -286,7 +286,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "  第一 个\n问题  ", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -309,7 +309,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -324,7 +324,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "你好", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -349,7 +349,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -363,7 +363,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "测试消息", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -389,7 +389,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -413,7 +413,7 @@ class TestStream:
                     "/api/v1/chat/stream",
                     json={
                         "conversation_id": conv_id,
-                        "model": "gpt-4o",
+                        "model": "agnes-2.5-flash",
                         "message": {"content": content, "file_ids": file_ids},
                     },
                     headers=auth_headers,
@@ -525,7 +525,7 @@ class TestStream:
 
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -539,7 +539,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "旧问题", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -559,7 +559,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "新问题", "file_ids": []},
                     "replace_message_id": user_message_id,
                 },
@@ -584,7 +584,7 @@ class TestStream:
         """相同文本不是版本；只有带来源 ID 的重新生成才可由客户端折叠。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -595,7 +595,7 @@ class TestStream:
         async def send_message(regenerate_from_message_id: str | None = None) -> None:
             payload: dict[str, object] = {
                 "conversation_id": conv_id,
-                "model": "gpt-4o",
+                "model": "agnes-2.5-flash",
                 "message": {"content": "相同的问题", "file_ids": []},
             }
             if regenerate_from_message_id is not None:
@@ -631,7 +631,7 @@ class TestStream:
         避免前端 buildPairs 把 assistant 错挂到上一个 pair 上。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -646,7 +646,7 @@ class TestStream:
                     "/api/v1/chat/stream",
                     json={
                         "conversation_id": conv_id,
-                        "model": "gpt-4o",
+                        "model": "agnes-2.5-flash",
                         "message": {"content": content, "file_ids": []},
                     },
                     headers=auth_headers,
@@ -674,7 +674,7 @@ class TestStream:
         「今天/昨天/本周」分组永远停在会话创建时间（web/mobile 同源 bug）。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -690,7 +690,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "message": {"content": "更新分组测试", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -721,7 +721,7 @@ class TestStream:
             "/api/v1/chat/stream",
             json={
                 "conversation_id": fake_id,
-                "model": "gpt-4o",
+                "model": "agnes-2.5-flash",
                 "message": {"content": "你好", "file_ids": []},
             },
             headers=auth_headers,
@@ -750,7 +750,7 @@ class TestStream:
 
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = uuid.UUID(conv_res.json()["id"])
@@ -770,7 +770,7 @@ class TestStream:
         with patch("app.api.v1.chat.stream_chat", side_effect=slow_stream):
             gen = _generate_sse(
                 [{"role": "user", "content": "数到一千"}],
-                "gpt-4o",
+                "agnes-2.5-flash",
                 assistant_msg.id,
                 user_msg.id,
                 db,
@@ -814,7 +814,7 @@ class TestTemporaryChat:
                 "POST",
                 "/api/v1/chat/stream/temporary",
                 json={
-                    "model": "gpt-4o",
+                    "model": "agnes-2.5-flash",
                     "messages": [{"role": "user", "content": "你好"}],
                 },
                 headers=auth_headers,
@@ -840,7 +840,7 @@ class TestTemporaryChat:
     async def test_stream_temporary_requires_auth(self, client: AsyncClient) -> None:
         response = await client.post(
             "/api/v1/chat/stream/temporary",
-            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+            json={"model": "agnes-2.5-flash", "messages": [{"role": "user", "content": "hi"}]},
         )
         assert response.status_code in (401, 403)
 

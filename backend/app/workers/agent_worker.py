@@ -17,13 +17,16 @@ from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest, ApprovalStatus
 from app.models.assistant import Assistant
 from app.models.persona import AssistantPersona
-from app.services.agent.coordinator import AgentCoordinator
+from app.models.user import User
+from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
+from app.services.agent.errors import AgentErrorCode
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import (
     LEASE_RENEW_INTERVAL_SECONDS,
     AgentQueue,
     QueueItem,
 )
+from app.services.governance import budget_service
 from app.services.memory_queue import enqueue_extraction
 from app.services.persona_service import build_persona_fragment
 from app.tools.builtin import build_phase6_registry
@@ -96,9 +99,32 @@ async def execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
             run.error_message = "Agent assistant is unavailable"
             await db.commit()
             return
+        user = await db.get(User, run.user_id)
+        if user is None:
+            run.error_code = "USER_NOT_FOUND"
+            run.error_message = "Run owner no longer exists"
+            await db.commit()
+            return
+        automation = await budget_service.automation_for_run(db, run.id)
+        try:
+            await budget_service.check_budget_gate(db, user, automation)
+        except budget_service.BudgetExceededError as error:
+            run.status = AgentRunStatus.waiting_budget
+            run.error_code = AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED
+            run.error_message = str(error)
+            await db.commit()
+            return
+        max_tokens, max_cost_cny, max_duration = await budget_service.effective_budgets(
+            db, user, automation
+        )
         coordinator = AgentCoordinator(
             tool_registry=build_phase6_registry(),
             event_store=EventStore(queue=AgentQueue(redis_client)),
+            budget=CoordinatorBudget(
+                max_tokens=max_tokens,
+                max_cost_cny=max_cost_cny,
+                max_duration_seconds=max_duration,
+            ),
         )
         approval = await db.scalar(
             select(ApprovalRequest)

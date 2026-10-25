@@ -24,10 +24,12 @@ from app.models.conversation import Conversation
 from app.models.file import File, MessageFile
 from app.models.message import Message, MessageRole
 from app.models.persona import AssistantPersona
+from app.models.user import User
 from app.schemas.chat import SendMessageRequest
 from app.services.assistant_service import resolve_conversation_assistant
 from app.services.conversation_title_service import ConversationTitleResult, fallback_title
 from app.services.file_extract_service import extract_preview, preview_context
+from app.services.governance import model_registry_service
 from app.services.memory_queue import enqueue_persona_candidate
 from app.services.persona_candidate_service import looks_like_style_correction
 from app.services.persona_service import build_chat_system_messages
@@ -111,6 +113,16 @@ async def stream_chat_response(
     title_generator: Callable[[uuid.UUID, str], Awaitable[ConversationTitleResult | None]],
 ) -> StreamingResponse:
     """准备聊天事务、历史上下文并返回 SSE 响应。"""
+
+    # 模型治理闸（启停/熔断/灰度/fallback）在开流前收口；不可用直接 409
+    requesting_user = await db.get(User, user_id)
+    try:
+        actual_model, _fallback_reason = await model_registry_service.resolve_model(
+            db, req.model, requesting_user
+        )
+    except model_registry_service.ModelGovernanceError as error:
+        raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
+    req.model = actual_model
     conv = await get_user_conversation(req.conversation_id, user_id, db)
     if req.replace_message_id is not None and req.regenerate_from_message_id is not None:
         raise HTTPException(

@@ -168,7 +168,7 @@ async def test_agent_run_create_audited(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="审计测试助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.commit()

@@ -77,9 +77,7 @@ async def resolve_conversation_assistant(
         if bound is not None:
             return bound
     # 会话行已带租户：默认助理必须在同一租户里现建，否则跨租户挂靠破坏隔离。
-    assistant = await ensure_default_assistant(
-        user_id=user_id, tenant_id=conv.tenant_id, db=db
-    )
+    assistant = await ensure_default_assistant(user_id=user_id, tenant_id=conv.tenant_id, db=db)
     conv.assistant_id = assistant.id
     return assistant
 

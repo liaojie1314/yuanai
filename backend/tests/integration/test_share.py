@@ -26,7 +26,7 @@ class TestCreateShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="分享测试",
         )
         db.add(conv)
@@ -56,7 +56,7 @@ class TestCreateShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="加密分享",
         )
         db.add(conv)
@@ -82,7 +82,7 @@ class TestCreateShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="限期",
         )
         db.add(conv)
@@ -108,7 +108,7 @@ class TestCreateShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="原标题",
         )
         db.add(conv)
@@ -140,7 +140,7 @@ class TestCreateShareLink:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "他人对话"},
+            json={"model": "agnes-2.5-flash", "title": "他人对话"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -176,7 +176,7 @@ class TestGetShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="测试",
         )
         db.add(conv)
@@ -204,7 +204,7 @@ class TestGetShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="未分享",
         )
         db.add(conv)
@@ -228,7 +228,7 @@ class TestRevokeShareLink:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="待撤销",
         )
         db.add(conv)
@@ -262,7 +262,7 @@ class TestPublicShareRead:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="公开分享",
         )
         db.add(conv)
@@ -312,7 +312,7 @@ class TestPublicShareRead:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="有密码",
         )
         db.add(conv)
@@ -342,7 +342,7 @@ class TestPublicShareRead:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="需密码",
         )
         db.add(conv)
@@ -370,7 +370,7 @@ class TestPublicShareRead:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="解锁测试",
         )
         db.add(conv)
@@ -400,7 +400,7 @@ class TestPublicShareRead:
         conv = Conversation(
             user_id=test_user.id,
             tenant_id=test_user.tenant_id,
-            model="gpt-4o",
+            model="agnes-2.5-flash",
             title="错密码",
         )
         db.add(conv)

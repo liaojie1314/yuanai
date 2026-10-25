@@ -136,13 +136,16 @@ async def test_search_filters_sensitive_and_foreign_memories_in_sql(db, test_use
     """敏感记忆和其他助理的记忆不得进入召回集合。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     other = Assistant(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="另一个",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
     )
     db.add_all([assistant, other])
     await db.flush()
@@ -191,7 +194,10 @@ async def test_vector_arm_recalls_memories_the_keyword_arm_misses(db, test_user:
     """向量臂必须真的落到 SQL：字面毫不相关、但 embedding 相近的记忆要被召回并排在前面。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -231,7 +237,10 @@ async def test_wildcard_query_matches_only_its_literal_text(db, test_user: User)
     """查询里的 LIKE 通配符必须按字面处理，否则 "%" 会召回并刷新全部记忆。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -252,7 +261,10 @@ async def test_blank_query_recalls_nothing(db, test_user: User) -> None:
     """空白查询不得退化成全表扫描。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -272,7 +284,10 @@ async def test_user_level_memory_is_accessible_to_every_assistant(db, test_user:
     """assistant_id 为空的记忆对该用户的任一助理都可检索（phase-7 §8.5.3）。"""
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -293,7 +308,7 @@ async def test_user_level_memory_is_accessible_to_every_assistant(db, test_user:
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="第二个",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
     )
     db.add(other)
     await db.flush()
@@ -312,7 +327,10 @@ async def test_search_does_not_bump_updated_at(db, test_user: User) -> None:
     """
 
     assistant = Assistant(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="记忆",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()

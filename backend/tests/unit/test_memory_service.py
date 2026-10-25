@@ -36,7 +36,7 @@ async def _assistant(db: AsyncSession, user: User) -> Assistant:
     """创建一个可供记忆挂靠的助理；租户取自用户行。"""
 
     assistant = Assistant(
-        user_id=user.id, tenant_id=user.tenant_id, name="测试助理", default_model="test-model"
+        user_id=user.id, tenant_id=user.tenant_id, name="测试助理", default_model="agnes-2.5-flash"
     )
     db.add(assistant)
     await db.flush()
@@ -104,11 +104,11 @@ async def test_create_candidate_persists_as_candidate(db: AsyncSession, test_use
 
     assistant = await _assistant(db, test_user)
     memory = await create_candidate(
-            user_id=test_user.id,
-            tenant_id=test_user.tenant_id,
-            request=_candidate(assistant.id),
-            db=db,
-        )
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        request=_candidate(assistant.id),
+        db=db,
+    )
     assert memory.status is MemoryStatus.candidate
     assert memory.user_id == test_user.id
     assert memory.content == "记忆内容A"

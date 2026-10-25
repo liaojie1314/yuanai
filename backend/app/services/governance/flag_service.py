@@ -66,9 +66,7 @@ def _parse_semver(version: str) -> tuple[int, int, int] | None:
     return (major, minor, patch)
 
 
-def _satisfies_comparator(
-    comparator: str, target: str, version: tuple[int, int, int]
-) -> bool:
+def _satisfies_comparator(comparator: str, target: str, version: tuple[int, int, int]) -> bool:
     """判断单个比较子是否命中；`^` 按 npm caret 语义处理。"""
 
     parsed = _parse_semver(target)

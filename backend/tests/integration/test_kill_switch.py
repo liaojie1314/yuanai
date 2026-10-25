@@ -116,7 +116,7 @@ async def _persisted_run(db: AsyncSession, user: User) -> AgentRun:
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="kill-switch 助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -127,7 +127,7 @@ async def _persisted_run(db: AsyncSession, user: User) -> AgentRun:
         tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="验证 kill switch",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -208,7 +208,7 @@ async def test_agent_paused_flag_rejects_new_run_creation(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="暂停助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -234,7 +234,7 @@ async def test_user_agent_paused_column_rejects_new_run_creation(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="个人暂停助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)

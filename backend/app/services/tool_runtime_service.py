@@ -483,6 +483,7 @@ class ToolRuntimeService:
         db: AsyncSession,
         node_id: uuid.UUID | None = None,
         connection_id: uuid.UUID | None = None,
+        policy_version_id: int | None = None,
     ) -> ToolExecution:
         """登记并执行手动工具请求，副作用工具保持等待审批。"""
         if run_id is not None:
@@ -1341,6 +1342,7 @@ class ToolRuntimeService:
         node_id: uuid.UUID | None = None,
         idempotency_key: str | None = None,
         connection_id: uuid.UUID | None = None,
+        policy_version_id: int | None = None,
     ) -> ToolExecution:
         """校验工具并创建 queued 审计记录；不执行未授权的位置。"""
 
@@ -1394,6 +1396,7 @@ class ToolRuntimeService:
             arguments_hash=argument_hash,
             idempotency_key=idempotency_key,
             connection_id=connection_id,
+            policy_version_id=policy_version_id,
             node_id=node.id if node is not None else None,
             status=ToolExecutionStatus.queued,
             artifact_ids=[],

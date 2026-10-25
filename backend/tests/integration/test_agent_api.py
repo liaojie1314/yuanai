@@ -35,7 +35,7 @@ async def _assistant(db: AsyncSession, user: User) -> Assistant:
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="API 测试助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.commit()
@@ -175,7 +175,7 @@ async def test_cancel_run_persists_terminal_event_and_is_idempotent(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="取消测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -212,7 +212,7 @@ async def test_cancel_run_concurrent_requests_append_one_event(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="并发取消测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -289,7 +289,7 @@ async def test_run_and_events_are_tenant_isolated(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="隔离测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -328,7 +328,7 @@ async def test_event_stream_replays_after_last_event_id(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="重放测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -366,7 +366,7 @@ async def test_event_stream_waits_for_events_created_after_connection(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="持续事件测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -434,7 +434,7 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="审批恢复测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.waiting_approval,
     )
     db.add(run)
@@ -513,7 +513,7 @@ async def test_admin_detail_redacts_user_identity_and_goal(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="包含不应暴露的用户目标",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -546,7 +546,7 @@ async def test_event_append_does_not_block_behind_open_run_transaction(
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="事件追加不应等待 Run 行锁",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
     db.add(run)

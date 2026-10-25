@@ -24,7 +24,7 @@ async def _approval_fixture(db: AsyncSession, user: User) -> tuple[AgentRun, Age
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="审批测试助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
     )
     db.add(assistant)
     await db.flush()
@@ -33,7 +33,7 @@ async def _approval_fixture(db: AsyncSession, user: User) -> tuple[AgentRun, Age
         tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="审批测试",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.waiting_approval,
     )
     db.add(run)

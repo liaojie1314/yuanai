@@ -176,7 +176,7 @@ async def test_mcp_requires_explicit_enablement_and_pauses_on_schema_change(
         await service.create_mcp_execution(
             server.id,
             user_id=test_user.id,
-        tenant_id=test_user.tenant_id,
+            tenant_id=test_user.tenant_id,
             tool_name="lookup",
             arguments={"query": "yuanai"},
             db=db,

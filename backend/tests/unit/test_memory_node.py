@@ -48,7 +48,7 @@ async def _fixture(db: AsyncSession, user: User) -> tuple[Assistant, ExecutionNo
     """建一个助理和一个心跳新鲜、允许三个记忆作业的桌面节点。"""
 
     assistant = Assistant(
-        user_id=user.id, tenant_id=user.tenant_id, name="记忆助理", default_model="test-model"
+        user_id=user.id, tenant_id=user.tenant_id, name="记忆助理", default_model="agnes-2.5-flash"
     )
     node = ExecutionNode(
         user_id=user.id,
@@ -66,9 +66,7 @@ async def _fixture(db: AsyncSession, user: User) -> tuple[Assistant, ExecutionNo
     return assistant, node
 
 
-def _local_memory(
-    *, user: User, assistant_id: uuid.UUID, **overrides: object
-) -> Memory:
+def _local_memory(*, user: User, assistant_id: uuid.UUID, **overrides: object) -> Memory:
     """构造一条只存节点的 active 记忆元数据行，云端正文恒为 NULL。"""
 
     fields: dict[str, object] = {

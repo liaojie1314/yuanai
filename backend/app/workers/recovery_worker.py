@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 RunningRunSource = Callable[[], AsyncIterator[tuple[uuid.UUID, uuid.UUID, AgentRunStatus]]]
 RequeueRun = Callable[[uuid.UUID, uuid.UUID], Awaitable[None]]
+WaitingBudgetSource = Callable[[], AsyncIterator[tuple[uuid.UUID, uuid.UUID]]]
+ReleaseWaitingBudget = Callable[[uuid.UUID, uuid.UUID], Awaitable[bool]]
 
 
 async def _list_running_runs() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID, AgentRunStatus]]:
@@ -34,6 +36,48 @@ async def _list_running_runs() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID, Agen
         )
         for tenant_id, run_id, status in result.all():
             yield tenant_id, run_id, status
+
+
+async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """预算窗口重置后，waiting_budget 的 Run 复核预算并转回 queued。"""
+
+    from app.models.user import User
+    from app.services.governance import budget_service
+
+    async with AsyncSessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(
+                select(AgentRun)
+                .where(AgentRun.id == run_id, AgentRun.user_id == tenant_id)
+                .with_for_update()
+            )
+            run = result.scalar_one_or_none()
+            if run is None or run.status is not AgentRunStatus.waiting_budget:
+                return False
+            user = await session.get(User, run.user_id)
+            if user is None:
+                return False
+            automation = await budget_service.automation_for_run(session, run.id)
+            try:
+                await budget_service.check_budget_gate(session, user, automation)
+            except budget_service.BudgetExceededError:
+                return False
+            run.status = AgentRunStatus.queued
+    await AgentQueue(redis_client).enqueue(tenant_id, run_id)
+    return True
+
+
+async def _list_waiting_budget_runs() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID]]:
+    """列出 waiting_budget 的 Run。"""
+
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(AgentRun.user_id, AgentRun.id).where(
+                AgentRun.status == AgentRunStatus.waiting_budget
+            )
+        )
+        for tenant_id, run_id in result.all():
+            yield tenant_id, run_id
 
 
 async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
@@ -68,16 +112,24 @@ class RecoveryWorker:
         list_running: RunningRunSource | None = None,
         requeue: RequeueRun | None = None,
         poll_interval: float = 5.0,
+        list_waiting_budget: WaitingBudgetSource | None = None,
+        release_waiting_budget: ReleaseWaitingBudget | None = None,
     ) -> None:
         self._queue = queue or AgentQueue()
         self._list_running = list_running or _list_running_runs
         self._requeue = requeue or _requeue_run
         self._poll_interval = poll_interval
+        self._list_waiting_budget = list_waiting_budget or _list_waiting_budget_runs
+        self._release_waiting_budget = release_waiting_budget or _release_waiting_budget
 
     async def recover_once(self) -> int:
         """恢复所有租约不存在且仍可执行的 Run，返回恢复数量。"""
 
         recovered = 0
+        async for tenant_id, run_id in self._list_waiting_budget():
+            if await self._release_waiting_budget(tenant_id, run_id):
+                AGENT_RECOVERY_TOTAL.inc(reason="budget_released")
+                recovered += 1
         for item in await self._queue.recover_inflight():
             await self._requeue(item.tenant_id, item.run_id)
             AGENT_RECOVERY_TOTAL.inc(reason="inflight")

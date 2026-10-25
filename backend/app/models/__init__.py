@@ -19,6 +19,7 @@ from app.models.automation import (
     AutomationTriggerType,
     WebhookEndpoint,
 )
+from app.models.budget import UserBudget
 from app.models.conversation import Conversation
 from app.models.expo_push_token import ExpoPushToken
 from app.models.feature_flag import FeatureFlag
@@ -45,6 +46,7 @@ from app.models.memory import (
     MemoryType,
 )
 from app.models.message import Message
+from app.models.model_config import CircuitState, ModelConfig, ModelPrice
 from app.models.persona import (
     AssistantPersona,
     AssistantPersonaVersion,
@@ -54,6 +56,7 @@ from app.models.persona import (
     PersonaTone,
     PersonaVerbosity,
 )
+from app.models.policy import PolicyScope, PolicyVersion
 from app.models.push_subscription import PushSubscription
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
 from app.models.safety_event import SafetyEvent, SafetySeverity
@@ -166,10 +169,16 @@ __all__ = [
     "McpServer",
     "McpServerStatus",
     "Tenant",
+    "UserBudget",
     "TenantKind",
     "AuditEvent",
     "AuditOutcome",
+    "CircuitState",
     "FeatureFlag",
+    "ModelConfig",
+    "ModelPrice",
+    "PolicyScope",
+    "PolicyVersion",
     "SafetyEvent",
     "SafetySeverity",
 ]

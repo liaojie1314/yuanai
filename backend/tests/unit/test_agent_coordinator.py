@@ -114,7 +114,7 @@ async def test_coordinator_returns_final_answer_without_tool() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="回答问题",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.queued,
     )
 
@@ -142,7 +142,7 @@ async def test_coordinator_executes_two_tool_rounds_then_answers() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="执行两个步骤",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run)
@@ -166,7 +166,7 @@ async def test_coordinator_detects_three_identical_consecutive_tool_calls() -> N
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="不要循环",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run)
@@ -193,7 +193,7 @@ async def test_coordinator_stops_when_token_budget_is_exhausted() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="预算测试",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run)
@@ -211,15 +211,15 @@ async def test_coordinator_stops_when_cost_or_time_budget_is_exhausted() -> None
     cost_coordinator = AgentCoordinator(
         model_stream=cost_model,
         tool_registry=_tool_registry(),
-        budget=CoordinatorBudget(max_cost_usd=Decimal("0.01")),
+        budget=CoordinatorBudget(max_cost_cny=Decimal("0.01")),
     )
     cost_run = AgentRun(
         id=uuid.uuid4(),
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="成本预算测试",
-        model="test-model",
-        estimated_cost_usd=Decimal("0.01"),
+        model="agnes-2.5-flash",
+        estimated_cost_cny=Decimal("0.01"),
     )
     cost_result = await cost_coordinator.run(cost_run)
     assert cost_result.error_code is AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED
@@ -236,7 +236,7 @@ async def test_coordinator_stops_when_cost_or_time_budget_is_exhausted() -> None
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="时间预算测试",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
     time_result = await time_coordinator.run(time_run)
     assert time_result.error_code is AgentErrorCode.AGENT_TIME_BUDGET_EXCEEDED
@@ -259,7 +259,7 @@ async def test_coordinator_maps_terminal_model_failure_and_retryable_failure() -
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="失败测试",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run)
@@ -282,7 +282,7 @@ async def test_coordinator_cancellation_stops_future_model_calls() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="取消测试",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run, cancellation=cancelled)
@@ -420,7 +420,7 @@ async def test_high_risk_tool_waits_for_approval_without_execution() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="需要审批",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run)
@@ -436,7 +436,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="审批恢复",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -447,7 +447,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
         tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="复用执行记录",
-        model="test-model",
+        model="agnes-2.5-flash",
         status=AgentRunStatus.waiting_approval,
         current_step=1,
     )
@@ -536,11 +536,11 @@ async def test_coordinator_writes_compatible_assistant_message(db, test_user: Us
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="默认",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     conversation = Conversation(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, model="test-model"
+        user_id=test_user.id, tenant_id=test_user.tenant_id, model="agnes-2.5-flash"
     )
     db.add_all([assistant, conversation])
     await db.flush()
@@ -552,7 +552,7 @@ async def test_coordinator_writes_compatible_assistant_message(db, test_user: Us
         assistant_id=assistant.id,
         conversation_id=conversation.id,
         goal="写回消息",
-        model="test-model",
+        model="agnes-2.5-flash",
     )
 
     result = await coordinator.run(run, db=db)
@@ -567,7 +567,7 @@ async def test_coordinator_writes_compatible_assistant_message(db, test_user: Us
     assert result.content == "已写回"
     assert message is not None
     assert message.content == "已写回"
-    assert message.model == "test-model"
+    assert message.model == "agnes-2.5-flash"
     messages = (
         await db.scalars(
             select(Message).where(

@@ -19,6 +19,17 @@ from app.workers.recovery_worker import RecoveryWorker
 from tests.unit.test_agent_metrics import metric_value
 
 
+async def _no_waiting_budget():
+    """单元测试占位：无 waiting_budget Run。"""
+    return
+    yield  # pragma: no cover
+
+
+async def _always_false() -> bool:
+    """单元测试占位：waiting_budget 永不释放。"""
+    return False
+
+
 class FakeRedis:
     """提供测试所需的最小异步 Redis 语义。"""
 
@@ -374,15 +385,21 @@ async def test_worker_execution_uses_controlled_tool_registry(
         async def scalar(self, _statement: object) -> object | None:
             return next(self._results)
 
+        async def get(self, _model: object, pk: object) -> object:
+            return SimpleNamespace(id=pk, tenant_id=uuid.uuid4())
+
         async def commit(self) -> None:
             captured["committed"] = True
 
     class FakeCoordinator:
         """记录 Worker 注入协调器的注册表。"""
 
-        def __init__(self, *, tool_registry: object, event_store: object) -> None:
+        def __init__(
+            self, *, tool_registry: object, event_store: object, budget: object = None
+        ) -> None:
             captured["registry"] = tool_registry
             captured["event_store"] = event_store
+            captured["budget"] = budget
 
         async def run(self, *_args: object, **kwargs: object) -> None:
             captured["approval_id"] = kwargs["approval_id"]
@@ -403,6 +420,23 @@ async def test_worker_execution_uses_controlled_tool_registry(
         captured["enqueued_after_commit"] = captured.get("committed") is True
 
     monkeypatch.setattr(agent_worker_module, "enqueue_extraction", fake_enqueue)
+
+    class _BudgetStub:
+        """预算桩：闸放行、限额不限，隔离治理路径。"""
+
+        @staticmethod
+        async def check_budget_gate(db, user, automation=None):
+            return None
+
+        @staticmethod
+        async def effective_budgets(db, user, automation=None):
+            return (None, None, 300.0)
+
+        @staticmethod
+        async def automation_for_run(db, run_id):
+            return None
+
+    monkeypatch.setattr(agent_worker_module, "budget_service", _BudgetStub)
 
     await execute_agent_run(
         QueueItem(tenant_id=tenant_id, run_id=run_id),
@@ -493,7 +527,13 @@ async def test_recovery_requeues_running_run_without_lease() -> None:
         statuses[_run_id] = AgentRunStatus.queued
         await queue.enqueue(_tenant_id, _run_id)
 
-    recovery = RecoveryWorker(queue, list_running=list_running, requeue=requeue)
+    recovery = RecoveryWorker(
+        queue,
+        list_running=list_running,
+        requeue=requeue,
+        list_waiting_budget=lambda: _no_waiting_budget(),
+        release_waiting_budget=lambda t, r: _always_false(),
+    )
     before = metric_value('agent_recovery_total{reason="lease_lost"}')
     assert await recovery.recover_once() == 1
     assert statuses[run_id] is AgentRunStatus.queued
@@ -516,7 +556,13 @@ async def test_recovery_requeues_queued_run_without_pending_marker() -> None:
     async def requeue(_tenant_id: uuid.UUID, _run_id: uuid.UUID) -> None:
         await queue.enqueue(_tenant_id, _run_id)
 
-    recovery = RecoveryWorker(queue, list_running=list_recoverable, requeue=requeue)
+    recovery = RecoveryWorker(
+        queue,
+        list_running=list_recoverable,
+        requeue=requeue,
+        list_waiting_budget=lambda: _no_waiting_budget(),
+        release_waiting_budget=lambda t, r: _always_false(),
+    )
     assert await recovery.recover_once() == 1
     assert await queue.dequeue(tenant_id) == QueueItem(tenant_id, run_id)
 

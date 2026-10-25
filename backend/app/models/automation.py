@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -62,6 +64,10 @@ class Automation(Base):
     __tablename__ = "automations"
     __table_args__ = (Index("ix_automations_user_status", "user_id", "status"),)
 
+    # 每自动化独立预算（单次/日/月，CNY）；空 = 不限（phase-8 §3.3）
+    budget_per_run_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
+    budget_daily_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
+    budget_monthly_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
