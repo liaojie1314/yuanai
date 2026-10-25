@@ -24,6 +24,7 @@ from app.models.automation import (
     AutomationTrigger,
     AutomationTriggerType,
 )
+from app.models.user import User
 from app.schemas.automation import AutomationCreateRequest, AutomationUpdateRequest
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.event_service import EventStore
@@ -313,7 +314,8 @@ async def claim_due_automations(
         if scheduled_for is None:
             continue
         automation = trigger.automation
-        if not is_agent_enabled_for(automation.user_id):
+        user = await db.get(User, automation.user_id)
+        if user is None or not await is_agent_enabled_for(db, user):
             continue
         key = occurrence_key(automation.id, scheduled_for)
         existing = await db.scalar(
@@ -410,7 +412,8 @@ async def run_automation_now(
     automation = await get_automation(automation_id, user_id=user_id, db=db)
     if automation.status is AutomationStatus.completed:
         raise AutomationStateError("AUTOMATION_COMPLETED")
-    if not is_agent_enabled_for(user_id):
+    user = await db.get(User, user_id)
+    if user is None or not await is_agent_enabled_for(db, user):
         raise AgentUnavailableError("AGENT_UNAVAILABLE")
     now = datetime.now(UTC)
     agent_run = AgentRun(

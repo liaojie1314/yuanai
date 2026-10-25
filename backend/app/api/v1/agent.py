@@ -135,7 +135,7 @@ async def delete_assistant(assistant_id: uuid.UUID, current_user: CurrentUser, d
 async def create_run(
     req: AgentRunCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> AgentRun:
-    if not is_agent_enabled_for(current_user.id):
+    if not await is_agent_enabled_for(db, current_user):
         raise HTTPException(status_code=404, detail="Agent is unavailable")
     assistant = await _assistant(req.assistant_id, current_user.id, db)
     if req.conversation_id is not None:

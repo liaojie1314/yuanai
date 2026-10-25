@@ -36,6 +36,7 @@ from app.models.automation import (
     AutomationTriggerType,
     WebhookEndpoint,
 )
+from app.models.user import User
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.queue import AgentQueue
 from app.services.automation_service import (
@@ -409,7 +410,8 @@ async def deliver_webhook_event(
     payload = _parse_payload(body)
     if automation.status is not AutomationStatus.active:
         raise AutomationStateError("AUTOMATION_NOT_ACTIVE")
-    if not is_agent_enabled_for(automation.user_id):
+    user = await db.get(User, automation.user_id)
+    if user is None or not await is_agent_enabled_for(db, user):
         raise AgentUnavailableError("AGENT_UNAVAILABLE")
 
     return await _trigger_run(

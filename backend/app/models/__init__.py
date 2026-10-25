@@ -20,6 +20,7 @@ from app.models.automation import (
 )
 from app.models.conversation import Conversation
 from app.models.expo_push_token import ExpoPushToken
+from app.models.feature_flag import FeatureFlag
 from app.models.file import File, MessageFile
 from app.models.knowledge import (
     IngestionJob,
@@ -54,6 +55,7 @@ from app.models.persona import (
 )
 from app.models.push_subscription import PushSubscription
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
+from app.models.safety_event import SafetyEvent, SafetySeverity
 from app.models.share import ConversationShare
 from app.models.skill import (
     Skill,
@@ -164,4 +166,7 @@ __all__ = [
     "McpServerStatus",
     "Tenant",
     "TenantKind",
+    "FeatureFlag",
+    "SafetyEvent",
+    "SafetySeverity",
 ]

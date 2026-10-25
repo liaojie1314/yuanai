@@ -33,7 +33,9 @@ from app.models.agent_run import (
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
+from app.models.safety_event import SafetySeverity
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
+from app.models.user import User
 from app.schemas.knowledge import KnowledgeCitation
 from app.schemas.memory import MEMORY_SEARCH_MAX_QUERY_CHARS, MemoryContextItem
 from app.services import ai_service
@@ -57,6 +59,7 @@ from app.services.ai_service import (
     UsageDelta,
     maybe_embed_text,
 )
+from app.services.governance.flag_service import is_tool_disabled, record_safety_event
 from app.services.knowledge_service import search_accessible_knowledge
 from app.services.memory_retrieval import (
     search_active_memories,
@@ -405,6 +408,23 @@ class AgentCoordinator:
                     return self._failure(
                         run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽"
                     )
+                # kill switch：工具被熔断时本 Step 直接失败，不创建执行记录（与预算检查同点）
+                if db is not None:
+                    user = await db.get(User, run.user_id)
+                    if await is_tool_disabled(db, call.name, user):
+                        await record_safety_event(
+                            db,
+                            kind="kill_switch",
+                            severity=SafetySeverity.warning,
+                            user_id=run.user_id,
+                            tenant_id=run.tenant_id,
+                            subject_type="tool",
+                            subject_id=call.name,
+                            detail={"run_id": str(run.id), "tool": call.name},
+                        )
+                        return self._failure(
+                            run, AgentErrorCode.TOOL_KILLED, f"工具 {call.name} 已被熔断"
+                        )
                 try:
                     spec = self._tool_registry.get_spec(call.name)
                 except ToolRegistrationError as error:
