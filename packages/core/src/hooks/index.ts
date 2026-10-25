@@ -108,3 +108,4 @@ export {
   useRunAutomationNow,
   useUpdateAutomation,
 } from './useAutomations'
+export * from './useGovernance.js'

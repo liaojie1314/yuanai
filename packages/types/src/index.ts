@@ -1205,3 +1205,4 @@ export interface SkillSuggestion {
 
 export * from './knowledge'
 export * from './automation'
+export * from './governance'

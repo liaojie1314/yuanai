@@ -1,0 +1,269 @@
+/** 运营后台与治理 API client：全部经 apiClient，不直接 fetch。 */
+
+import type {
+  AdminOverview,
+  AdminUser,
+  AuditLogPage,
+  BreakGlassRequest,
+  DlqEntry,
+  FeatureFlag,
+  ModelConfig,
+  ModelPriceInput,
+  NodeItem,
+  QueueStats,
+  SafetyEvent,
+  TenantItem,
+  UsageCostRow,
+} from '@yuanai/types'
+
+import { apiClient } from './client'
+
+/** 治理面响应统一 camelCase；后端 schema 已按 alias 输出。 */
+interface AdminApprovalsPage {
+  approvals: Array<{
+    id: string
+    userId: string
+    toolName: string
+    riskLevel: string
+    status: string
+    createdAt: string
+    decidedAt?: string
+  }>
+  total: number
+}
+
+interface AdminAutomationsPage {
+  automations: Array<{
+    id: string
+    userId: string
+    name: string
+    status: string
+    runs: number
+    succeeded: number
+  }>
+}
+
+/**
+ * 拉取运营一屏聚合
+ * @param hours 统计窗口小时数（1-720）
+ */
+export async function getAdminOverview(hours = 24): Promise<AdminOverview> {
+  const { data } = await apiClient.get<{ data: AdminOverview }>('/admin/overview', {
+    params: { hours },
+  })
+  return data.data
+}
+
+/**
+ * 检索用户列表
+ * @param q 邮箱/用户名模糊串
+ */
+export async function listAdminUsers(
+  q = '',
+  limit = 50,
+  offset = 0
+): Promise<{ users: AdminUser[]; total: number }> {
+  const { data } = await apiClient.get('/admin/users', { params: { q, limit, offset } })
+  return data
+}
+
+/**
+ * 变更用户角色或停用状态
+ * @param patch role 须在角色白名单内
+ */
+export async function patchAdminUser(
+  userId: string,
+  patch: { role?: string; isActive?: boolean }
+): Promise<void> {
+  await apiClient.patch(`/admin/users/${userId}`, patch)
+}
+
+/** 租户列表（含成员数）。 */
+export async function listTenants(): Promise<{ tenants: TenantItem[] }> {
+  const { data } = await apiClient.get('/admin/tenants')
+  return data
+}
+
+/**
+ * 查询审计链
+ * @param action 动作前缀过滤
+ */
+export async function listAuditEvents(action = '', limit = 100, offset = 0): Promise<AuditLogPage> {
+  const { data } = await apiClient.get('/admin/audit-log', { params: { action, limit, offset } })
+  return data
+}
+
+/** 全部治理开关。 */
+export async function listFeatureFlags(): Promise<{ flags: FeatureFlag[] }> {
+  const { data } = await apiClient.get('/admin/feature-flags')
+  return data
+}
+
+/**
+ * 更新治理开关（kill switch 写路径，即时生效）
+ * @param patch 只更新给出的字段
+ */
+export async function updateFeatureFlag(key: string, patch: Partial<FeatureFlag>): Promise<void> {
+  await apiClient.put(`/admin/feature-flags/${key}`, patch)
+}
+
+/** 模型配置列表与当前可用目录。 */
+export async function listModelConfigs(): Promise<{ configs: ModelConfig[]; catalog: unknown[] }> {
+  const { data } = await apiClient.get('/admin/models')
+  return data
+}
+
+/**
+ * 更新模型治理配置
+ * @param patch 启停/展示名/限额/灰度/fallback
+ */
+export async function updateModelConfig(
+  modelKey: string,
+  patch: Partial<ModelConfig>
+): Promise<void> {
+  await apiClient.put(`/admin/models/${modelKey}`, patch)
+}
+
+/**
+ * 落一条新价格版本（立即生效）
+ * @param prices CNY 单价；input/output 必填
+ */
+export async function putModelPrice(modelKey: string, prices: ModelPriceInput): Promise<void> {
+  await apiClient.post(`/admin/models/${modelKey}/prices`, prices)
+}
+
+/**
+ * 熔断或恢复模型
+ * @param state open 必须带 reason
+ */
+export async function setModelCircuit(
+  modelKey: string,
+  state: 'open' | 'closed',
+  reason = ''
+): Promise<void> {
+  await apiClient.post(`/admin/models/${modelKey}/circuit`, { state, reason })
+}
+
+/**
+ * 成本拆分
+ * @param groupBy model | user | assistant | automation
+ */
+export async function getUsageCost(
+  groupBy = 'model',
+  days = 30
+): Promise<{ groupBy: string; since: string; rows: UsageCostRow[] }> {
+  const { data } = await apiClient.get('/admin/usage/cost', { params: { group_by: groupBy, days } })
+  return data
+}
+
+/** 队列与心跳快照。 */
+export async function getQueueStats(): Promise<QueueStats> {
+  const { data } = await apiClient.get('/admin/queues')
+  return data.data
+}
+
+/** 死信列表（前 200 条）。 */
+export async function listDlq(): Promise<{ items: DlqEntry[] }> {
+  const { data } = await apiClient.get('/admin/queues/dlq')
+  return data
+}
+
+/** 重放死信首条；非白名单错误码 409。 */
+export async function retryDlq(): Promise<{ retried: string }> {
+  const { data } = await apiClient.post('/admin/queues/dlq/retry')
+  return data
+}
+
+/**
+ * 安全事件流
+ * @param kind 精确过滤
+ */
+export async function listSafetyEvents(
+  kind = '',
+  severity = '',
+  limit = 100
+): Promise<{ events: SafetyEvent[] }> {
+  const { data } = await apiClient.get('/admin/safety-events', {
+    params: { kind, severity, limit },
+  })
+  return data
+}
+
+/** 执行节点列表。 */
+export async function listNodes(): Promise<{ nodes: NodeItem[] }> {
+  const { data } = await apiClient.get('/admin/nodes')
+  return data
+}
+
+/** 撤销执行节点。 */
+export async function revokeNode(nodeId: string): Promise<void> {
+  await apiClient.post(`/admin/nodes/${nodeId}/revoke`)
+}
+
+/** 系统健康快照。 */
+export async function getSystemHealth(): Promise<Record<string, unknown>> {
+  const { data } = await apiClient.get('/admin/system-health')
+  return data.data as Record<string, unknown>
+}
+
+/** 跨用户审批视图（脱敏）。 */
+export async function listAdminApprovals(
+  status = '',
+  limit = 100,
+  offset = 0
+): Promise<AdminApprovalsPage> {
+  const { data } = await apiClient.get('/admin/approvals', { params: { status, limit, offset } })
+  return data
+}
+
+/** 自动化成功率视图。 */
+export async function listAdminAutomations(limit = 100): Promise<AdminAutomationsPage> {
+  const { data } = await apiClient.get('/admin/automations', { params: { limit } })
+  return data
+}
+
+/**
+ * 发起 break-glass 请求
+ * @param body 工单号/原因/限定字段/时限
+ */
+export async function requestBreakGlass(body: {
+  targetUserId: string
+  ticket: string
+  reason: string
+  fields: string[]
+  durationMinutes: number
+}): Promise<BreakGlassRequest> {
+  const { data } = await apiClient.post('/admin/break-glass', body)
+  return data
+}
+
+/**
+ * 批准 break-glass（须 security_admin + TOTP）
+ * @param totpCode 动态验证码
+ */
+export async function approveBreakGlass(id: string, totpCode: string): Promise<BreakGlassRequest> {
+  const { data } = await apiClient.post(`/admin/break-glass/${id}/approve`, { totpCode })
+  return data
+}
+
+/** 撤销 break-glass 窗口。 */
+export async function revokeBreakGlass(id: string): Promise<void> {
+  await apiClient.post(`/admin/break-glass/${id}/revoke`)
+}
+
+/**
+ * Run 诊断（默认脱敏；授权窗口内按 fields 放开）
+ * @param runId 目标 Run
+ */
+export async function getRunDiagnostic(runId: string): Promise<Record<string, unknown>> {
+  const { data } = await apiClient.get(`/admin/agent-runs/${runId}/diagnostic`)
+  return data
+}
+
+/**
+ * 重试失败 Run 的幂等步骤
+ * @param sequence 步骤序号
+ */
+export async function retryRunStep(runId: string, sequence: number): Promise<void> {
+  await apiClient.post(`/admin/agent-runs/${runId}/steps/${sequence}/retry`)
+}

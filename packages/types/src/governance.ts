@@ -1,0 +1,203 @@
+/** 治理与运营后台共享类型（前后端契约）。 */
+
+/** 平台角色；workspace_* 为占位，随共享空间功能启用。 */
+export type UserRole =
+  | 'user'
+  | 'support'
+  | 'operator'
+  | 'security_admin'
+  | 'platform_admin'
+  | 'workspace_member'
+  | 'workspace_admin'
+
+/** 审计事件（append-only 哈希链上的行）。 */
+export interface AuditEvent {
+  id: number
+  occurredAt: string
+  actorUserId?: string
+  actorRole?: string
+  action: string
+  resourceType: string
+  resourceId?: string
+  outcome: 'success' | 'failure' | 'denied'
+  detail?: Record<string, unknown>
+}
+
+/** 审计链查询结果；chainValid 为 false 表示链被篡改或损坏。 */
+export interface AuditLogPage {
+  events: AuditEvent[]
+  total: number
+  chainValid: boolean
+}
+
+/** 安全事件（治理信号流）。 */
+export interface SafetyEvent {
+  id: number
+  kind: string
+  severity: 'info' | 'warning' | 'critical'
+  userId?: string
+  tenantId?: string
+  subjectType?: string
+  subjectId?: string
+  detail?: Record<string, unknown>
+  createdAt: string
+}
+
+/** 治理开关；作用域条件全部满足才生效（kill switch 语义）。 */
+export interface FeatureFlag {
+  key: string
+  description: string
+  enabled: boolean
+  rolloutPercent?: number
+  tenantIds?: string[]
+  userIds?: string[]
+  clientVersions?: string[]
+  updatedBy?: string
+}
+
+/** 模型治理配置（代码目录之上的覆盖层）。 */
+export interface ModelConfig {
+  modelKey: string
+  displayName?: string
+  enabled: boolean
+  dailyTokenLimit?: number
+  grayTenantIds?: string[]
+  grayUserIds?: string[]
+  fallbackModelKey?: string
+  circuitState: 'closed' | 'open'
+  circuitReason?: string
+}
+
+/** 模型价格版本（CNY；文本类 per-Mtok，图像音频 per-千次；无价键为 null）。 */
+export interface ModelPriceInput {
+  input: number
+  output: number
+  cachedInput?: number
+  reasoning?: number
+  embedding?: number
+  image?: number
+  audio?: number
+}
+
+/** 用户预算上限；空 = 不限。 */
+export interface UserBudget {
+  monthlyTokenLimit?: number
+  monthlyCostCnyLimit?: number
+  dailyCostCnyLimit?: number
+  softWarnPercent: number
+}
+
+/** 运营后台一屏聚合。 */
+export interface AdminOverview {
+  since: string
+  runs: { total: number; succeeded: number; failed: number; successRate?: number }
+  activeUsers: number
+  tokens: number
+  estimatedCostCny: number
+  toolExecutions: { total: number; succeeded: number }
+  approvals: { total: number; avgWaitSeconds?: number }
+  nodes: { total: number; online: number }
+}
+
+/** 成本拆分行。 */
+export interface UsageCostRow {
+  key: string
+  tokens: number
+  costCny: number
+}
+
+/** 队列与心跳快照。 */
+export interface QueueStats {
+  depth: number
+  processing: number
+  oldestEnqueuedAt?: string
+  dlqDepth: number
+  workerHeartbeats: Record<string, string>
+}
+
+/** 死信项；error_code 不在白名单时只能人工对账。 */
+export interface DlqEntry {
+  payload: string
+  errorCode?: string
+}
+
+/** 运营侧用户行（不含敏感细节）。 */
+export interface AdminUser {
+  id: string
+  email: string
+  username: string
+  role: UserRole
+  isActive: boolean
+  mfaEnabled: boolean
+  createdAt: string
+}
+
+/** 租户行。 */
+export interface TenantItem {
+  id: string
+  name: string
+  namespace: string
+  kind: string
+  members: number
+}
+
+/** 执行节点行。 */
+export interface NodeItem {
+  id: string
+  name?: string
+  status: string
+  lastSeenAt?: string
+}
+
+/** break-glass 窗口；默认路径是用户主动授权（user-grant）。 */
+export interface BreakGlassRequest {
+  id: string
+  targetUserId: string
+  requestedBy: string
+  ticket: string
+  reason: string
+  fields: string[]
+  durationMinutes: number
+  expiresAt: string
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'revoked'
+}
+
+/** 用户自己的用量聚合。 */
+export interface MeUsage {
+  runs: number
+  tokens: number
+  costCny: number
+  toolCalls: number
+}
+
+/** 权限总览里的单项授权（工具/连接/设备/自动化）。 */
+export interface MePermissionItem {
+  kind: 'tool' | 'connection' | 'device' | 'automation'
+  name: string
+  grantedAt?: string
+  lastUsedAt?: string
+  lastRunId?: string
+  revocable: boolean
+}
+
+/** 权限总览聚合。 */
+export interface MePermissions {
+  items: MePermissionItem[]
+  agentPaused: boolean
+}
+
+/** 数据导出/删除异步任务。 */
+export interface DataJob {
+  id: string
+  scope: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  progress: number
+  error?: string
+}
+
+/** 数据保留策略（天；空 = 永久）。 */
+export interface DataRetention {
+  conversationsDays?: number
+  toolLogDays?: number
+  artifactDays?: number
+}
