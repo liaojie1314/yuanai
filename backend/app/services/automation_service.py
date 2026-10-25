@@ -178,7 +178,7 @@ def _automation_query() -> Select[tuple[Automation]]:
 
 
 async def create_automation(
-    *, user_id: uuid.UUID, request: AutomationCreateRequest, db: AsyncSession
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, request: AutomationCreateRequest, db: AsyncSession
 ) -> Automation:
     """创建自动化定义并计算首个触发时间。"""
 
@@ -208,6 +208,7 @@ async def create_automation(
         next_run_at = next_cron_occurrence(trigger_request.cron_expression, now, timezone.key)
     automation = Automation(
         user_id=user_id,
+        tenant_id=tenant_id,
         assistant_id=assistant.id,
         name=request.name,
         goal=request.goal,
@@ -326,6 +327,7 @@ async def claim_due_automations(
             continue
         agent_run = AgentRun(
             user_id=automation.user_id,
+            tenant_id=automation.tenant_id,
             assistant_id=automation.assistant_id,
             goal=automation.goal,
             model=automation.model or automation.assistant.default_model,
@@ -335,6 +337,7 @@ async def claim_due_automations(
         automation_run = AutomationRun(
             automation_id=automation.id,
             user_id=automation.user_id,
+            tenant_id=automation.tenant_id,
             agent_run=agent_run,
             occurrence_key=key,
             scheduled_for=scheduled_for,
@@ -412,6 +415,7 @@ async def run_automation_now(
     now = datetime.now(UTC)
     agent_run = AgentRun(
         user_id=user_id,
+        tenant_id=automation.tenant_id,
         assistant_id=automation.assistant_id,
         goal=automation.goal,
         model=automation.model or automation.assistant.default_model,
@@ -421,6 +425,7 @@ async def run_automation_now(
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=user_id,
+        tenant_id=automation.tenant_id,
         agent_run=agent_run,
         occurrence_key=f"manual:{uuid.uuid4()}",
         scheduled_for=now,

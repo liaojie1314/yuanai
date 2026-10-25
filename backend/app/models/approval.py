@@ -53,6 +53,10 @@ class ApprovalRequest(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    # 所属租户：隔离根，随所属 Run 或执行记录显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
     execution_location: Mapped[str] = mapped_column(String(100), nullable=False)
     risk_level: Mapped[ApprovalRiskLevel] = mapped_column(

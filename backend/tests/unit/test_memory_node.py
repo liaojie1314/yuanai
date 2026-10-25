@@ -47,9 +47,12 @@ def _stub_outcome(outcome: NodeJobOutcome, calls: list[dict[str, object]] | None
 async def _fixture(db: AsyncSession, user: User) -> tuple[Assistant, ExecutionNode]:
     """建一个助理和一个心跳新鲜、允许三个记忆作业的桌面节点。"""
 
-    assistant = Assistant(user_id=user.id, name="记忆助理", default_model="test-model")
+    assistant = Assistant(
+        user_id=user.id, tenant_id=user.tenant_id, name="记忆助理", default_model="test-model"
+    )
     node = ExecutionNode(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         name="测试节点1",
         platform="linux",
         app_version="0.1.0",
@@ -63,11 +66,14 @@ async def _fixture(db: AsyncSession, user: User) -> tuple[Assistant, ExecutionNo
     return assistant, node
 
 
-def _local_memory(*, user_id: uuid.UUID, assistant_id: uuid.UUID, **overrides: object) -> Memory:
+def _local_memory(
+    *, user: User, assistant_id: uuid.UUID, **overrides: object
+) -> Memory:
     """构造一条只存节点的 active 记忆元数据行，云端正文恒为 NULL。"""
 
     fields: dict[str, object] = {
-        "user_id": user_id,
+        "user_id": user.id,
+        "tenant_id": user.tenant_id,
         "assistant_id": assistant_id,
         "memory_type": MemoryType.semantic,
         "content": None,
@@ -105,7 +111,7 @@ async def test_search_takes_content_from_the_node_and_metadata_from_the_cloud(
 
     assistant, _node = await _fixture(db, test_user)
     memory = _local_memory(
-        user_id=test_user.id, assistant_id=assistant.id, memory_type=MemoryType.profile
+        user=test_user, assistant_id=assistant.id, memory_type=MemoryType.profile
     )
     db.add(memory)
     await db.flush()
@@ -143,7 +149,7 @@ async def test_search_truncates_untrusted_node_content(
     """节点回传的正文是不可信输入，长度必须被截断而不是原样进入上下文。"""
 
     assistant, _node = await _fixture(db, test_user)
-    memory = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    memory = _local_memory(user=test_user, assistant_id=assistant.id)
     db.add(memory)
     await db.flush()
     monkeypatch.setattr(
@@ -190,7 +196,7 @@ async def test_write_fails_loudly_when_no_node_is_online(
         "app.services.memory_node.run_node_job",
         _stub_outcome(NodeJobOutcome(status="unavailable")),
     )
-    memory = _local_memory(user_id=test_user.id, assistant_id=uuid.uuid4())
+    memory = _local_memory(user=test_user, assistant_id=uuid.uuid4())
     with pytest.raises(LocalMemoryUnavailableError):
         await push_local_memory(memory=memory, content="本地正文A", db=db)
 
@@ -205,7 +211,7 @@ async def test_delete_fails_when_the_node_rejects_it(
         "app.services.memory_node.run_node_job",
         _stub_outcome(NodeJobOutcome(status="failed", error_code="TOOL_EXECUTION_FAILED")),
     )
-    memory = _local_memory(user_id=test_user.id, assistant_id=uuid.uuid4())
+    memory = _local_memory(user=test_user, assistant_id=uuid.uuid4())
     with pytest.raises(LocalMemoryUnavailableError, match="TOOL_EXECUTION_FAILED"):
         await drop_local_memory(memory=memory, db=db)
 
@@ -222,7 +228,7 @@ async def test_approval_timeout_is_not_reported_as_an_unavailable_node(
             NodeJobOutcome(status="approval_timeout", error_code="TOOL_APPROVAL_TIMEOUT")
         ),
     )
-    memory = _local_memory(user_id=test_user.id, assistant_id=uuid.uuid4())
+    memory = _local_memory(user=test_user, assistant_id=uuid.uuid4())
     with pytest.raises(LocalMemoryApprovalTimeoutError):
         await drop_local_memory(memory=memory, db=db)
 
@@ -243,7 +249,7 @@ async def test_approval_wait_does_not_share_the_transport_budget(
         "app.services.memory_node.run_node_job",
         _stub_outcome(NodeJobOutcome(status="succeeded", data={"stored": True}), calls),
     )
-    memory = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    memory = _local_memory(user=test_user, assistant_id=assistant.id)
 
     await push_local_memory(memory=memory, content="本地正文A", db=db)
     await drop_local_memory(memory=memory, db=db)
@@ -271,6 +277,7 @@ async def test_create_candidate_keeps_local_content_off_the_cloud(
 
     memory = await create_candidate(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         request=MemoryCreateCandidate(
             assistant_id=assistant.id,
             memory_type=MemoryType.semantic,
@@ -305,6 +312,7 @@ async def test_create_candidate_leaves_no_row_when_the_node_refuses(
     with pytest.raises(LocalMemoryUnavailableError):
         await create_candidate(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             request=MemoryCreateCandidate(
                 assistant_id=assistant.id,
                 memory_type=MemoryType.semantic,
@@ -325,7 +333,7 @@ async def test_update_pushes_the_new_content_and_blanks_the_cloud_row(
     """改本地记忆正文时新内容进节点，云端仍不落正文也不生成 embedding。"""
 
     assistant, _node = await _fixture(db, test_user)
-    memory = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    memory = _local_memory(user=test_user, assistant_id=assistant.id)
     db.add(memory)
     await db.flush()
     calls: list[dict[str, object]] = []
@@ -352,7 +360,7 @@ async def test_delete_keeps_the_cloud_row_when_the_node_is_unavailable(
     """节点不可用时云端元数据必须原样保留，避免正文成为无人认领的孤儿。"""
 
     assistant, _node = await _fixture(db, test_user)
-    memory = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    memory = _local_memory(user=test_user, assistant_id=assistant.id)
     db.add(memory)
     await db.flush()
     monkeypatch.setattr(
@@ -374,13 +382,14 @@ async def test_retrieval_merges_local_hits_with_the_cloud_arms(
     assistant, _node = await _fixture(db, test_user)
     cloud = Memory(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         memory_type=MemoryType.semantic,
         content="记忆内容A",
         source_type="run",
         status=MemoryStatus.active,
     )
-    local = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    local = _local_memory(user=test_user, assistant_id=assistant.id)
     db.add_all([cloud, local])
     await db.flush()
     monkeypatch.setattr(
@@ -409,13 +418,14 @@ async def test_retrieval_reports_local_unavailable_without_hiding_cloud_results(
     assistant, _node = await _fixture(db, test_user)
     cloud = Memory(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         memory_type=MemoryType.semantic,
         content="记忆内容A",
         source_type="run",
         status=MemoryStatus.active,
     )
-    db.add_all([cloud, _local_memory(user_id=test_user.id, assistant_id=assistant.id)])
+    db.add_all([cloud, _local_memory(user=test_user, assistant_id=assistant.id)])
     await db.flush()
     monkeypatch.setattr(
         "app.services.memory_node.run_node_job",
@@ -439,6 +449,7 @@ async def test_retrieval_skips_the_node_when_there_are_no_local_memories(
     db.add(
         Memory(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.semantic,
             content="记忆内容A",
@@ -476,6 +487,7 @@ async def test_node_score_cannot_outrank_the_cloud_arms(
     assistant, _node = await _fixture(db, test_user)
     cloud = Memory(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         memory_type=MemoryType.profile,
         content="记忆内容A",
@@ -483,7 +495,7 @@ async def test_node_score_cannot_outrank_the_cloud_arms(
         status=MemoryStatus.active,
         confidence=1.0,
     )
-    local = _local_memory(user_id=test_user.id, assistant_id=assistant.id)
+    local = _local_memory(user=test_user, assistant_id=assistant.id)
     db.add_all([cloud, local])
     await db.flush()
     monkeypatch.setattr(

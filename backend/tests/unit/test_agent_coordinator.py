@@ -434,6 +434,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
     """批准后重跑协调器时复用原等待执行记录，避免重复副作用审计。"""
     assistant = Assistant(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="审批恢复",
         default_model="test-model",
         is_default=True,
@@ -443,6 +444,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
     run = AgentRun(
         id=uuid.uuid4(),
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="复用执行记录",
         model="test-model",
@@ -461,6 +463,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
         run_id=run.id,
         step_id=approval_step.id,
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="external_write",
         execution_location="cloud",
         risk_level=ApprovalRiskLevel.high,
@@ -473,6 +476,7 @@ async def test_approved_tool_reuses_waiting_execution(db, test_user: User) -> No
     )
     execution = ToolExecution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         run_id=run.id,
         step_id=approval_step.id,
         tool_name="external_write",
@@ -530,17 +534,21 @@ async def test_coordinator_writes_compatible_assistant_message(db, test_user: Us
 
     assistant = Assistant(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="默认",
         default_model="test-model",
         is_default=True,
     )
-    conversation = Conversation(user_id=test_user.id, model="test-model")
+    conversation = Conversation(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, model="test-model"
+    )
     db.add_all([assistant, conversation])
     await db.flush()
     model = ModelScript([[ContentDelta(token="已写回"), ModelCompleted()]])
     coordinator = AgentCoordinator(model_stream=model, tool_registry=_tool_registry())
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         conversation_id=conversation.id,
         goal="写回消息",

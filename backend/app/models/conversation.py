@@ -12,6 +12,10 @@ class Conversation(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # 所属租户：隔离根，写入时从 TenantContext 显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     # 为空表示还没绑定助理，聊天时退回用户的默认助理。
     assistant_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True

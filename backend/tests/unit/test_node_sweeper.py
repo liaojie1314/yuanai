@@ -16,6 +16,7 @@ async def test_sweep_marks_only_stale_online_nodes_offline(db, test_user: User) 
     now = datetime.now(UTC)
     stale = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="陈旧",
         platform="linux",
         app_version="0.1.0",
@@ -26,6 +27,7 @@ async def test_sweep_marks_only_stale_online_nodes_offline(db, test_user: User) 
     )
     fresh = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="新鲜",
         platform="linux",
         app_version="0.1.0",
@@ -36,6 +38,7 @@ async def test_sweep_marks_only_stale_online_nodes_offline(db, test_user: User) 
     )
     revoked = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="已撤销",
         platform="linux",
         app_version="0.1.0",
@@ -61,6 +64,7 @@ async def test_sweep_is_idempotent(db, test_user: User) -> None:
     db.add(
         ExecutionNode(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             name="陈旧",
             platform="linux",
             app_version="0.1.0",

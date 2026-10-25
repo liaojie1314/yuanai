@@ -23,7 +23,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="分享测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="分享测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -48,7 +53,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="加密分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="加密分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -69,7 +79,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="限期")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="限期",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -90,7 +105,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="原标题")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="原标题",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -153,7 +173,12 @@ class TestGetShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -176,7 +201,12 @@ class TestGetShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="未分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="未分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -195,7 +225,12 @@ class TestRevokeShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="待撤销")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="待撤销",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -224,7 +259,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="公开分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="公开分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -269,7 +309,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="有密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="有密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -294,7 +339,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="需密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="需密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -317,7 +367,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="解锁测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="解锁测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -342,7 +397,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="错密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="gpt-4o",
+            title="错密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)

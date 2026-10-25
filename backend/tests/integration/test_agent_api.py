@@ -33,6 +33,7 @@ from tests.conftest import TEST_DATABASE_URL
 async def _assistant(db: AsyncSession, user: User) -> Assistant:
     assistant = Assistant(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         name="API 测试助理",
         default_model="test-model",
     )
@@ -140,6 +141,7 @@ async def test_concurrent_idempotent_run_creation_returns_one_run(
                     ),
                     test_user,
                     session,
+                    (test_user.tenant_id, test_user.id, test_user.role),
                 )
 
         first, second = await asyncio.gather(
@@ -170,6 +172,7 @@ async def test_cancel_run_persists_terminal_event_and_is_idempotent(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="取消测试",
         model="test-model",
@@ -206,6 +209,7 @@ async def test_cancel_run_concurrent_requests_append_one_event(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="并发取消测试",
         model="test-model",
@@ -282,6 +286,7 @@ async def test_run_and_events_are_tenant_isolated(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="隔离测试",
         model="test-model",
@@ -320,6 +325,7 @@ async def test_event_stream_replays_after_last_event_id(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="重放测试",
         model="test-model",
@@ -357,6 +363,7 @@ async def test_event_stream_waits_for_events_created_after_connection(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="持续事件测试",
         model="test-model",
@@ -424,6 +431,7 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="审批恢复测试",
         model="test-model",
@@ -443,6 +451,7 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
         run_id=run.id,
         step_id=step.id,
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="external_write",
         execution_location="cloud",
         risk_level=ApprovalRiskLevel.high,
@@ -501,6 +510,7 @@ async def test_admin_detail_redacts_user_identity_and_goal(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="包含不应暴露的用户目标",
         model="test-model",
@@ -534,6 +544,7 @@ async def test_event_append_does_not_block_behind_open_run_transaction(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="事件追加不应等待 Run 行锁",
         model="test-model",

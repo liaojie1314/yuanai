@@ -16,12 +16,15 @@ DEFAULT_ASSISTANT_NAME = "我的助理"
 DEFAULT_ASSISTANT_MODEL = "deepseek-v4-flash"
 
 
-async def ensure_default_assistant(*, user_id: uuid.UUID, db: AsyncSession) -> Assistant:
+async def ensure_default_assistant(
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, db: AsyncSession
+) -> Assistant:
     """返回该用户的默认助理，没有就现建一个。
 
     懒建而不是挂注册钩子：注册、OAuth、Google 原生、扫码登录是四条建用户的路，
     挂钩子要挂四处，还得为存量用户另写回填迁移。
     并发由 ``uq_assistants_user_default`` 唯一索引兜住，撞了就回滚重查。
+    ``tenant_id`` 由调用方从当前用户或会话行显式带上。
     """
 
     existing = await _pick(user_id=user_id, db=db)
@@ -29,6 +32,7 @@ async def ensure_default_assistant(*, user_id: uuid.UUID, db: AsyncSession) -> A
         return existing
     assistant = Assistant(
         user_id=user_id,
+        tenant_id=tenant_id,
         name=DEFAULT_ASSISTANT_NAME,
         default_model=DEFAULT_ASSISTANT_MODEL,
         is_default=True,
@@ -72,7 +76,10 @@ async def resolve_conversation_assistant(
         bound = await owned_assistant(assistant_id=conv.assistant_id, user_id=user_id, db=db)
         if bound is not None:
             return bound
-    assistant = await ensure_default_assistant(user_id=user_id, db=db)
+    # 会话行已带租户：默认助理必须在同一租户里现建，否则跨租户挂靠破坏隔离。
+    assistant = await ensure_default_assistant(
+        user_id=user_id, tenant_id=conv.tenant_id, db=db
+    )
     conv.assistant_id = assistant.id
     return assistant
 

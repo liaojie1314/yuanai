@@ -449,6 +449,7 @@ class AgentCoordinator:
                                 desktop_node_id = desktop_node.id
                             execution = await self._tool_runtime.create_execution(
                                 user_id=run.user_id,
+                                tenant_id=run.tenant_id,
                                 tool_name=call.name,
                                 arguments=arguments,
                                 execution_location=execution_location,

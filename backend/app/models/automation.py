@@ -66,6 +66,10 @@ class Automation(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # 所属租户：隔离根，写入时从 TenantContext 显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     assistant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -141,6 +145,10 @@ class AutomationRun(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # 所属租户：随所属自动化显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True
     )
@@ -180,6 +188,10 @@ class WebhookEndpoint(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     automation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("automations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 所属租户：从所属自动化派生，写入时显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
     )
     public_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     secret_ref: Mapped[str] = mapped_column(String(200), nullable=False)

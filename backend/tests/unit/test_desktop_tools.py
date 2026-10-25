@@ -218,6 +218,7 @@ async def test_desktop_file_tools_require_registered_node_capability(
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_REQUIRED"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="read_granted_file",
             arguments={"resource_id": "r1"},
             execution_location="desktop",
@@ -229,6 +230,7 @@ async def test_desktop_file_tools_require_registered_node_capability(
 
     node, pairing_code = await service.create_pairing(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Files Desktop",
         platform="linux",
         app_version="0.1.0",
@@ -247,6 +249,7 @@ async def test_desktop_file_tools_require_registered_node_capability(
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="read_granted_file",
         arguments={"resource_id": "r1"},
         execution_location="desktop",
@@ -258,6 +261,7 @@ async def test_desktop_file_tools_require_registered_node_capability(
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_TOOL_NOT_ALLOWED"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="browser_open_url",
             arguments={"url": "https://example.com"},
             execution_location="desktop",

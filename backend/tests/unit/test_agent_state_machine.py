@@ -51,17 +51,28 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
         hashed_password="x",
     )
     assistant = Assistant(
-        user_id=test_user.id, name="默认", default_model="test-model", is_default=True
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="默认",
+        default_model="test-model",
+        is_default=True,
     )
     other_assistant = Assistant(
         user_id=other_user.id, name="另一个", default_model="test-model", is_default=True
     )
     db.add(other_user)
+    # 助理行要求租户非空：第二个用户先绑租户
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    await db.flush()
+    await ensure_personal_tenant(db, other_user)
+    other_assistant.tenant_id = other_user.tenant_id
     await db.flush()
     db.add_all([assistant, other_assistant])
     await db.flush()
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="测试",
         model="test-model",
@@ -79,6 +90,7 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
                 run_id=run.id,
                 step_id=step.id,
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 tool_name="simulated",
                 execution_location="worker",
                 risk_level=ApprovalRiskLevel.high,
@@ -97,6 +109,7 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
     assert visible == [run]
     duplicate = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="重复",
         model="test-model",

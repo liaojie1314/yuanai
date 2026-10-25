@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.memory import Memory, MemoryStorageLocation
 from app.schemas.memory import MemorySearchResult
+from app.services.governance.tenant_service import tenant_id_of_user
 from app.services.memory_retrieval import accessible_filters
 from app.services.tool_runtime_service import NodeJobOutcome, run_node_job, select_fresh_node
 
@@ -58,6 +59,7 @@ async def search_local_memories(
 
     outcome = await run_node_job(
         user_id=user_id,
+        tenant_id=await tenant_id_of_user(db, user_id),
         tool_name="memory.search",
         arguments={"query": query, "limit": limit},
         db=db,
@@ -113,6 +115,7 @@ async def push_local_memory(*, memory: Memory, content: str, db: AsyncSession) -
         raise LocalMemoryUnavailableError("LOCAL_MEMORY_NODE_UNAVAILABLE")
     outcome = await run_node_job(
         user_id=memory.user_id,
+        tenant_id=memory.tenant_id,
         tool_name="memory.write",
         arguments={
             "memoryId": str(memory.id),
@@ -132,6 +135,7 @@ async def drop_local_memory(*, memory: Memory, db: AsyncSession) -> None:
 
     outcome = await run_node_job(
         user_id=memory.user_id,
+        tenant_id=memory.tenant_id,
         tool_name="memory.delete",
         arguments={"memoryId": str(memory.id)},
         db=db,

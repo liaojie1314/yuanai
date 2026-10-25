@@ -13,7 +13,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.models.agent_run import AgentEvent, AgentRun, AgentRunStatus, AgentStep
 from app.models.approval import ApprovalRequest
 from app.models.assistant import Assistant
@@ -78,9 +78,9 @@ async def _run(
 
 @router.post("/assistants", response_model=AssistantResponse, status_code=201)
 async def create_assistant(
-    req: AssistantCreateRequest, current_user: CurrentUser, db: DB
+    req: AssistantCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> Assistant:
-    assistant = Assistant(user_id=current_user.id, **req.model_dump())
+    assistant = Assistant(user_id=current_user.id, tenant_id=ctx[0], **req.model_dump())
     db.add(assistant)
     await db.commit()
     await db.refresh(assistant)
@@ -88,10 +88,12 @@ async def create_assistant(
 
 
 @router.get("/assistants", response_model=list[AssistantResponse])
-async def list_assistants(current_user: CurrentUser, db: DB) -> list[Assistant]:
+async def list_assistants(
+    current_user: CurrentUser, db: DB, ctx: TenantContext
+) -> list[Assistant]:
     # 懒建一处覆盖全部建用户路径（注册 / OAuth / 扫码）与存量用户，
     # 新用户据此开箱即有助理，而不是对着空列表无从下手。
-    await ensure_default_assistant(user_id=current_user.id, db=db)
+    await ensure_default_assistant(user_id=current_user.id, tenant_id=ctx[0], db=db)
     await db.commit()
     return list(
         (
@@ -130,7 +132,9 @@ async def delete_assistant(assistant_id: uuid.UUID, current_user: CurrentUser, d
 
 
 @router.post("/runs", response_model=AgentRunResponse, status_code=202)
-async def create_run(req: AgentRunCreateRequest, current_user: CurrentUser, db: DB) -> AgentRun:
+async def create_run(
+    req: AgentRunCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
+) -> AgentRun:
     if not is_agent_enabled_for(current_user.id):
         raise HTTPException(status_code=404, detail="Agent is unavailable")
     assistant = await _assistant(req.assistant_id, current_user.id, db)
@@ -157,6 +161,7 @@ async def create_run(req: AgentRunCreateRequest, current_user: CurrentUser, db: 
             return existing
     run = AgentRun(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         assistant_id=assistant.id,
         goal=req.goal,
         model=req.model or assistant.default_model,

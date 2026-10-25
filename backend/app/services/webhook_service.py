@@ -270,6 +270,7 @@ async def create_webhook_endpoint(
     secret_ref = await _store_secret(user_id, secret, store=store)
     endpoint = WebhookEndpoint(
         automation_id=automation.id,
+        tenant_id=automation.tenant_id,
         public_id=secrets.token_urlsafe(32),
         secret_ref=secret_ref,
         secret_prefix=secret[:_SECRET_PREFIX_LENGTH],
@@ -480,6 +481,7 @@ async def _trigger_run(
     now = datetime.now(UTC)
     agent_run = AgentRun(
         user_id=automation.user_id,
+        tenant_id=automation.tenant_id,
         assistant_id=automation.assistant_id,
         goal=build_webhook_goal(automation.goal, payload),
         model=automation.model or automation.assistant.default_model,
@@ -489,6 +491,7 @@ async def _trigger_run(
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=automation.user_id,
+        tenant_id=automation.tenant_id,
         agent_run=agent_run,
         occurrence_key=key,
         scheduled_for=now,

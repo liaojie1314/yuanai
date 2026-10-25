@@ -58,7 +58,7 @@ async def list_skills(*, user_id: uuid.UUID, db: AsyncSession) -> list[Skill]:
 
 
 async def create_skill_draft(
-    *, user_id: uuid.UUID, request: SkillDraftCreate, db: AsyncSession
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, request: SkillDraftCreate, db: AsyncSession
 ) -> Skill:
     """创建稳定 Skill 身份及其首个不可变草稿版本。"""
 
@@ -69,7 +69,11 @@ async def create_skill_draft(
     if existing is not None:
         raise SkillStateError("SKILL_SLUG_ALREADY_EXISTS")
     skill = Skill(
-        user_id=user_id, slug=manifest.id, name=manifest.name, description=manifest.description
+        user_id=user_id,
+        tenant_id=tenant_id,
+        slug=manifest.id,
+        name=manifest.name,
+        description=manifest.description,
     )
     skill.versions.append(_draft_version(manifest=manifest, request=request))
     db.add(skill)

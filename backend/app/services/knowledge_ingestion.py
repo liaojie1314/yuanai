@@ -90,7 +90,9 @@ async def ingest_file(
     抛给调用方，调用方据 `status` 判断是否产出了可发布的文档版本。
     """
 
-    await writable_base(knowledge_base_id=knowledge_base_id, user_id=user_id, db=db)
+    knowledge_base = await writable_base(
+        knowledge_base_id=knowledge_base_id, user_id=user_id, db=db
+    )
     file = await db.scalar(select(File).where(File.id == file_id, File.user_id == user_id))
     if file is None:
         raise KnowledgeNotFoundError()
@@ -159,8 +161,10 @@ async def ingest_file(
 
     job.stage = IngestionJobStage.chunk
     if source is None:
+        # 来源与知识库同租户，租户从已校验的父行显式带上
         source = KnowledgeSource(
             knowledge_base_id=knowledge_base_id,
+            tenant_id=knowledge_base.tenant_id,
             name=name or file.filename,
             source_type="file",
             source_uri=source_uri,

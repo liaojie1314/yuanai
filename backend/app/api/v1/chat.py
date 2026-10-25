@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.core.database import AsyncSessionLocal
 from app.models.conversation import Conversation
 from app.models.file import File, MessageFile
@@ -58,15 +58,16 @@ async def get_chat_capabilities(_current_user: CurrentUser) -> ChatCapabilitiesR
 
 
 async def _resolve_assistant_id(
-    requested: uuid.UUID | None, user_id: uuid.UUID, db: DB
+    requested: uuid.UUID | None, user_id: uuid.UUID, tenant_id: uuid.UUID, db: DB
 ) -> uuid.UUID:
     """校验请求指定的助理归属，未指定时取用户的默认助理。
 
     指定了别人的助理一律 404 —— 与人格接口同一套语义，不区分「不存在」与「别人的」。
+    懒建默认助理必须落在当前用户的租户里。
     """
 
     if requested is None:
-        return (await ensure_default_assistant(user_id=user_id, db=db)).id
+        return (await ensure_default_assistant(user_id=user_id, tenant_id=tenant_id, db=db)).id
     assistant = await owned_assistant(assistant_id=requested, user_id=user_id, db=db)
     if assistant is None:
         raise HTTPException(404, {"code": "ASSISTANT_NOT_FOUND", "message": "助理不存在"})
@@ -75,11 +76,15 @@ async def _resolve_assistant_id(
 
 @router.post("/conversations", response_model=ConversationResponse, status_code=201)
 async def create_conversation(
-    req: CreateConversationRequest, current_user: CurrentUser, db: DB
+    req: CreateConversationRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> ConversationResponse:
-    assistant_id = await _resolve_assistant_id(req.assistant_id, current_user.id, db)
+    assistant_id = await _resolve_assistant_id(req.assistant_id, current_user.id, ctx[0], db)
     conv = Conversation(
-        user_id=current_user.id, model=req.model, title=req.title, assistant_id=assistant_id
+        user_id=current_user.id,
+        tenant_id=ctx[0],
+        model=req.model,
+        title=req.title,
+        assistant_id=assistant_id,
     )
     db.add(conv)
     await db.commit()
@@ -123,7 +128,7 @@ async def update_conversation(
     # 看 model_fields_set 而不是值：显式传 null 是「解绑」，不传是「别动它」。
     if "assistant_id" in req.model_fields_set:
         conv.assistant_id = (
-            await _resolve_assistant_id(req.assistant_id, current_user.id, db)
+            await _resolve_assistant_id(req.assistant_id, current_user.id, conv.tenant_id, db)
             if req.assistant_id is not None
             else None
         )

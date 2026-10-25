@@ -46,7 +46,7 @@ class MemoryPolicyError(Exception):
 
 
 async def create_candidate(
-    *, user_id: uuid.UUID, request: MemoryCreateCandidate, db: AsyncSession
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, request: MemoryCreateCandidate, db: AsyncSession
 ) -> Memory:
     """创建候选记忆，并验证助理与用户处于同一租户。"""
 
@@ -72,6 +72,7 @@ async def create_candidate(
         # 本地记忆要先把正文推给节点，推送时就得有稳定 id，因此不依赖列默认值
         id=uuid.uuid4(),
         user_id=user_id,
+        tenant_id=tenant_id,
         assistant_id=request.assistant_id,
         workspace_id=request.workspace_id,
         memory_type=request.memory_type,

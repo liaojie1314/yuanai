@@ -82,6 +82,10 @@ class AgentRun(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    # 所属租户：隔离根，写入时从 TenantContext 或所属自动化显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     assistant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), index=True, nullable=False
     )

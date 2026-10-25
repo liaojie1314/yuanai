@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.models.skill import Skill, SkillEvaluation, SkillInstallation, SkillVersion
 from app.schemas.skill import (
     SkillDraftCreate,
@@ -51,11 +51,15 @@ async def get_skill_suggestions(current_user: CurrentUser, db: DB) -> list[objec
 
 
 @router.post("", response_model=SkillResponse, status_code=201)
-async def create_skill(request: SkillDraftCreate, current_user: CurrentUser, db: DB) -> Skill:
+async def create_skill(
+    request: SkillDraftCreate, current_user: CurrentUser, db: DB, ctx: TenantContext
+) -> Skill:
     """创建一个包含首个草稿版本的新 Skill。"""
 
     try:
-        return await create_skill_draft(user_id=current_user.id, request=request, db=db)
+        return await create_skill_draft(
+            user_id=current_user.id, tenant_id=ctx[0], request=request, db=db
+        )
     except SkillManifestError as error:
         raise HTTPException(status_code=422, detail=error.errors) from error
     except SkillStateError as error:

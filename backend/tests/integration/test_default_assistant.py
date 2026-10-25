@@ -40,8 +40,12 @@ async def test_list_assistants_creates_default_for_new_user(
 async def test_ensure_default_assistant_is_idempotent(db: AsyncSession, test_user: User) -> None:
     """重复调用不会造出第二个助理。"""
 
-    first = await ensure_default_assistant(user_id=test_user.id, db=db)
-    second = await ensure_default_assistant(user_id=test_user.id, db=db)
+    first = await ensure_default_assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, db=db
+    )
+    second = await ensure_default_assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, db=db
+    )
     assert first.id == second.id
     total = await db.scalar(
         select(func.count()).select_from(Assistant).where(Assistant.user_id == test_user.id)
@@ -63,7 +67,9 @@ async def test_concurrent_ensure_yields_single_default(db: AsyncSession, test_us
 
         async def list_with_independent_session() -> list[Assistant]:
             async with session_factory() as session:
-                return await list_assistants(test_user, session)
+                return await list_assistants(
+                    test_user, session, (test_user.tenant_id, test_user.id, test_user.role)
+                )
 
         await asyncio.gather(*(list_with_independent_session() for _ in range(4)))
     finally:

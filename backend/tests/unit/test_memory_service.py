@@ -32,10 +32,12 @@ from app.services.memory_service import (
 )
 
 
-async def _assistant(db: AsyncSession, user_id: uuid.UUID) -> Assistant:
-    """创建一个可供记忆挂靠的助理。"""
+async def _assistant(db: AsyncSession, user: User) -> Assistant:
+    """创建一个可供记忆挂靠的助理；租户取自用户行。"""
 
-    assistant = Assistant(user_id=user_id, name="测试助理", default_model="test-model")
+    assistant = Assistant(
+        user_id=user.id, tenant_id=user.tenant_id, name="测试助理", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     return assistant
@@ -51,6 +53,11 @@ async def _other_user(db: AsyncSession) -> User:
         hashed_password="x",
     )
     db.add(user)
+    # 建行路径要求用户已绑定租户
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    await db.flush()
+    await ensure_personal_tenant(db, user)
     await db.flush()
     return user
 
@@ -71,12 +78,13 @@ def _candidate(assistant_id: uuid.UUID, **overrides: object) -> MemoryCreateCand
     return MemoryCreateCandidate(**payload)  # type: ignore[arg-type]
 
 
-async def _active_memory(db: AsyncSession, user_id: uuid.UUID, **overrides: object) -> Memory:
+async def _active_memory(db: AsyncSession, user: User, **overrides: object) -> Memory:
     """直接落一条 active 记忆，跳过候选确认流程。"""
 
-    assistant = await _assistant(db, user_id)
+    assistant = await _assistant(db, user)
     fields: dict[str, object] = {
-        "user_id": user_id,
+        "user_id": user.id,
+        "tenant_id": user.tenant_id,
         "assistant_id": assistant.id,
         "memory_type": MemoryType.preference,
         "content": "记忆内容A",
@@ -94,8 +102,13 @@ async def _active_memory(db: AsyncSession, user_id: uuid.UUID, **overrides: obje
 async def test_create_candidate_persists_as_candidate(db: AsyncSession, test_user: User) -> None:
     """新建记忆一律落在 candidate，不能绕过用户确认直接生效。"""
 
-    assistant = await _assistant(db, test_user.id)
-    memory = await create_candidate(user_id=test_user.id, request=_candidate(assistant.id), db=db)
+    assistant = await _assistant(db, test_user)
+    memory = await create_candidate(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            request=_candidate(assistant.id),
+            db=db,
+        )
     assert memory.status is MemoryStatus.candidate
     assert memory.user_id == test_user.id
     assert memory.content == "记忆内容A"
@@ -109,10 +122,13 @@ async def test_create_candidate_rejects_another_tenants_assistant(
     """助理不属于调用者时必须按「找不到」处理，避免 ID 枚举泄露。"""
 
     foreign = await _other_user(db)
-    foreign_assistant = await _assistant(db, foreign.id)
+    foreign_assistant = await _assistant(db, foreign)
     with pytest.raises(MemoryNotFoundError):
         await create_candidate(
-            user_id=test_user.id, request=_candidate(foreign_assistant.id), db=db
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            request=_candidate(foreign_assistant.id),
+            db=db,
         )
 
 
@@ -122,11 +138,13 @@ async def test_create_candidate_rejects_inverted_validity_window(
 ) -> None:
     """有效期结束时间不晚于开始时间的候选必须被拒绝。"""
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     now = datetime.now(UTC)
     request = _candidate(assistant.id, valid_from=now, valid_until=now - timedelta(hours=1))
     with pytest.raises(MemoryPolicyError):
-        await create_candidate(user_id=test_user.id, request=request, db=db)
+        await create_candidate(
+            user_id=test_user.id, tenant_id=test_user.tenant_id, request=request, db=db
+        )
 
 
 @pytest.mark.asyncio
@@ -142,7 +160,7 @@ async def test_update_confirms_candidate_and_requests_an_embedding(
         return vector
 
     monkeypatch.setattr(memory_service, "maybe_embed_text", _fake_embed)
-    memory = await _active_memory(db, test_user.id, status=MemoryStatus.candidate)
+    memory = await _active_memory(db, test_user, status=MemoryStatus.candidate)
     updated = await update_memory(
         memory_id=memory.id,
         user_id=test_user.id,
@@ -164,7 +182,7 @@ async def test_update_keeps_embedding_none_when_provider_is_unavailable(
         return None
 
     monkeypatch.setattr(memory_service, "maybe_embed_text", _no_embedding)
-    memory = await _active_memory(db, test_user.id, status=MemoryStatus.candidate)
+    memory = await _active_memory(db, test_user, status=MemoryStatus.candidate)
     updated = await update_memory(
         memory_id=memory.id,
         user_id=test_user.id,
@@ -187,7 +205,7 @@ async def test_update_skips_embedding_for_local_node_memory_without_content(
     monkeypatch.setattr(memory_service, "maybe_embed_text", _must_not_run)
     memory = await _active_memory(
         db,
-        test_user.id,
+        test_user,
         status=MemoryStatus.candidate,
         content=None,
         storage_location=MemoryStorageLocation.local_node,
@@ -210,7 +228,7 @@ async def test_update_clears_embedding_when_content_changes_off_active(
 
     memory = await _active_memory(
         db,
-        test_user.id,
+        test_user,
         status=MemoryStatus.candidate,
         embedding=[0.5] * 1536,
     )
@@ -235,7 +253,7 @@ async def test_update_reembeds_when_active_content_changes(
         return [0.75] * 1536
 
     monkeypatch.setattr(memory_service, "maybe_embed_text", _fake_embed)
-    memory = await _active_memory(db, test_user.id, embedding=[0.1] * 1536)
+    memory = await _active_memory(db, test_user, embedding=[0.1] * 1536)
     updated = await update_memory(
         memory_id=memory.id,
         user_id=test_user.id,
@@ -250,7 +268,7 @@ async def test_update_reembeds_when_active_content_changes(
 async def test_update_allows_a_no_op_status(db: AsyncSession, test_user: User) -> None:
     """把状态改成当前值属于允许的空转，不应被状态机拦下。"""
 
-    memory = await _active_memory(db, test_user.id, status=MemoryStatus.candidate)
+    memory = await _active_memory(db, test_user, status=MemoryStatus.candidate)
     updated = await update_memory(
         memory_id=memory.id,
         user_id=test_user.id,
@@ -264,7 +282,7 @@ async def test_update_allows_a_no_op_status(db: AsyncSession, test_user: User) -
 async def test_update_rejects_a_forbidden_transition(db: AsyncSession, test_user: User) -> None:
     """已拒绝的记忆不能被 PATCH 直接复活成 active。"""
 
-    memory = await _active_memory(db, test_user.id, status=MemoryStatus.rejected)
+    memory = await _active_memory(db, test_user, status=MemoryStatus.rejected)
     with pytest.raises(MemoryPolicyError):
         await update_memory(
             memory_id=memory.id,
@@ -280,7 +298,7 @@ async def test_update_rejects_activating_a_sensitive_memory(
 ) -> None:
     """敏感记忆不得在确认的同时进入普通上下文。"""
 
-    memory = await _active_memory(db, test_user.id, status=MemoryStatus.candidate)
+    memory = await _active_memory(db, test_user, status=MemoryStatus.candidate)
     with pytest.raises(MemoryPolicyError):
         await update_memory(
             memory_id=memory.id,
@@ -297,7 +315,7 @@ async def test_update_rejects_inverted_validity_window(db: AsyncSession, test_us
     """更新后的有效期窗口同样必须是正向区间。"""
 
     now = datetime.now(UTC)
-    memory = await _active_memory(db, test_user.id, valid_from=now)
+    memory = await _active_memory(db, test_user, valid_from=now)
     with pytest.raises(MemoryPolicyError):
         await update_memory(
             memory_id=memory.id,
@@ -312,7 +330,7 @@ async def test_update_rejects_another_tenants_memory(db: AsyncSession, test_user
     """更新他人记忆必须报「找不到」，不得泄露记忆是否存在。"""
 
     foreign = await _other_user(db)
-    memory = await _active_memory(db, foreign.id, status=MemoryStatus.candidate)
+    memory = await _active_memory(db, foreign, status=MemoryStatus.candidate)
     with pytest.raises(MemoryNotFoundError):
         await update_memory(
             memory_id=memory.id,
@@ -329,10 +347,10 @@ async def test_list_memories_is_tenant_scoped_and_filterable(
     """列表只返回本租户记忆，并支持按生命周期筛选。"""
 
     foreign = await _other_user(db)
-    await _active_memory(db, foreign.id, content="他人记忆")
-    active = await _active_memory(db, test_user.id, content="记忆内容A")
+    await _active_memory(db, foreign, content="他人记忆")
+    active = await _active_memory(db, test_user, content="记忆内容A")
     candidate = await _active_memory(
-        db, test_user.id, content="记忆内容B", status=MemoryStatus.candidate
+        db, test_user, content="记忆内容B", status=MemoryStatus.candidate
     )
 
     everything = await list_memories(user_id=test_user.id, db=db)
@@ -346,7 +364,7 @@ async def test_list_memories_is_tenant_scoped_and_filterable(
 async def test_delete_memory_removes_derived_relations(db: AsyncSession, test_user: User) -> None:
     """删除记忆必须连同派生关系一起清掉，不留孤儿行。"""
 
-    memory = await _active_memory(db, test_user.id)
+    memory = await _active_memory(db, test_user)
     db.add(
         MemoryRelation(
             memory_id=memory.id,
@@ -368,7 +386,7 @@ async def test_delete_rejects_another_tenants_memory(db: AsyncSession, test_user
     """删除他人记忆必须报「找不到」。"""
 
     foreign = await _other_user(db)
-    memory = await _active_memory(db, foreign.id)
+    memory = await _active_memory(db, foreign)
     with pytest.raises(MemoryNotFoundError):
         await delete_memory(memory_id=memory.id, user_id=test_user.id, db=db)
 
@@ -390,19 +408,19 @@ async def test_expire_episodic_memories_only_touches_overdue_episodic_rows(
     now = datetime.now(UTC)
     overdue = await _active_memory(
         db,
-        test_user.id,
+        test_user,
         memory_type=MemoryType.episodic,
         valid_until=now - timedelta(days=1),
     )
     still_valid = await _active_memory(
         db,
-        test_user.id,
+        test_user,
         memory_type=MemoryType.episodic,
         valid_until=now + timedelta(days=1),
     )
     other_type = await _active_memory(
         db,
-        test_user.id,
+        test_user,
         memory_type=MemoryType.semantic,
         valid_until=now - timedelta(days=1),
     )
@@ -424,5 +442,5 @@ async def test_expire_episodic_memories_reports_zero_when_nothing_is_overdue(
     """没有过期记忆时返回 0，调用方据此判断无需通知。"""
 
     now = datetime.now(UTC)
-    await _active_memory(db, test_user.id, memory_type=MemoryType.episodic, valid_until=None)
+    await _active_memory(db, test_user, memory_type=MemoryType.episodic, valid_until=None)
     assert await expire_episodic_memories(now=now, db=db) == 0

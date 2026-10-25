@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,3 +75,25 @@ async def ensure_platform_admin(db: AsyncSession, user: User) -> User:
         user.role = validate_role("platform_admin")
         await db.flush()
     return user
+
+
+async def tenant_namespace(db: AsyncSession, tenant_id: uuid.UUID) -> str:
+    """按租户 id 取 namespace；对象存储 key 前缀 `tenant/{namespace}/…` 引用它。"""
+
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise LookupError(f"租户不存在: {tenant_id}")
+    return tenant.namespace
+
+
+async def tenant_id_of_user(db: AsyncSession, user_id: uuid.UUID) -> uuid.UUID:
+    """按 user_id 解析其所属租户 id，未绑定租户时抛错。
+
+    供拿不到 TenantContext 的 worker 场景使用：内存检索、节点作业等只有
+    user_id 的写入路径据此落租户，绝不允许静默写成 NULL。
+    """
+
+    tenant_id = await db.scalar(select(User.tenant_id).where(User.id == user_id))
+    if tenant_id is None:
+        raise LookupError(f"用户尚未绑定租户: {user_id}")
+    return tenant_id

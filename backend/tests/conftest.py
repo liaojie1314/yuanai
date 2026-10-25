@@ -224,7 +224,13 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
 @pytest.fixture
 async def test_user(db: AsyncSession) -> User:
-    """创建并持久化测试用户（密码: Test1234!）。"""
+    """创建并持久化绑定 personal 租户的测试用户（密码: Test1234!）。
+
+    核心表 tenant_id 列 NOT NULL 之后，任何写库测试都要求用户先有租户，
+    因此建用户后立即懒建租户并回填 tenant_id 再提交。
+    """
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
     user = User(
         id=uuid.uuid4(),
         email="test@example.com",
@@ -232,6 +238,8 @@ async def test_user(db: AsyncSession) -> User:
         hashed_password=hash_password("Test1234!"),
     )
     db.add(user)
+    await db.flush()
+    await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
     return user

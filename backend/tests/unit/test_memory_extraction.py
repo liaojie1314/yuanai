@@ -119,12 +119,15 @@ def test_decide_status_discards_a_disabled_type_that_cannot_even_be_reviewed() -
 async def test_find_duplicate_matches_normalized_content(db: AsyncSession, test_user: User) -> None:
     """标点和空白差异不应产生重复记忆。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     db.add(
         Memory(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.preference,
             content="偏好靠窗座位",
@@ -145,13 +148,16 @@ async def test_find_conflict_only_looks_at_active_memories_on_the_same_subject(
 ) -> None:
     """冲突检测按 subject 匹配，且只与 active 记忆比较。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     db.add_all(
         [
             Memory(
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 assistant_id=assistant.id,
                 memory_type=MemoryType.preference,
                 content="偏好过道座位",
@@ -161,6 +167,7 @@ async def test_find_conflict_only_looks_at_active_memories_on_the_same_subject(
             ),
             Memory(
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 assistant_id=assistant.id,
                 memory_type=MemoryType.preference,
                 content="偏好前排座位",
@@ -188,12 +195,19 @@ async def test_run_extraction_routes_style_corrections_to_persona_candidates(
         email=f"{uuid.uuid4()}@example.com", username=str(uuid.uuid4())[:12], hashed_password="x"
     )
     db.add(user)
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
     await db.flush()
-    assistant = Assistant(user_id=user.id, name="助理", default_model="test-model")
+    await ensure_personal_tenant(db, user)
+    await db.flush()
+    assistant = Assistant(
+        user_id=user.id, tenant_id=user.tenant_id, name="助理", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     run = AgentRun(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="帮我改一下说话方式",
         model="test-model",

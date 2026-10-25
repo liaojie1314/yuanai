@@ -92,6 +92,10 @@ class Memory(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # 所属租户：隔离根，写入时从 TenantContext 或所属 Run 显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     # 为空表示用户级共享记忆，所有助理都能检索到（phase-7 §8.5.3）。
     assistant_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), nullable=True, index=True

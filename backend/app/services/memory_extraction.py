@@ -198,6 +198,7 @@ async def extract_from_run(
             db.add(
                 PersonaCandidate(
                     user_id=user_id,
+                    tenant_id=run.tenant_id,
                     assistant_id=assistant.id,
                     field=candidate.persona_field,
                     suggested_value=candidate.suggested_value,
@@ -222,6 +223,7 @@ async def extract_from_run(
             continue
         memory = Memory(
             user_id=user_id,
+            tenant_id=run.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType(candidate.memory_type),
             content=candidate.content,

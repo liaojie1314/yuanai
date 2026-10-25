@@ -38,9 +38,15 @@ async def test_select_fresh_node_prefers_online_node_allowing_tool(
     )
     db.add(other_user)
     await db.flush()
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    await ensure_personal_tenant(db, other_user)
+    await db.refresh(other_user)
+    assert other_user.tenant_id is not None
     offline_allowed = ExecutionNode(
         id=uuid.uuid4(),
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="offline-allowed",
         platform="linux",
         app_version="0.1.0",
@@ -52,6 +58,7 @@ async def test_select_fresh_node_prefers_online_node_allowing_tool(
     online_forbidden = ExecutionNode(
         id=uuid.uuid4(),
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="online-forbidden",
         platform="linux",
         app_version="0.1.0",
@@ -63,6 +70,7 @@ async def test_select_fresh_node_prefers_online_node_allowing_tool(
     online_allowed = ExecutionNode(
         id=uuid.uuid4(),
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="online-allowed",
         platform="linux",
         app_version="0.1.0",
@@ -74,6 +82,7 @@ async def test_select_fresh_node_prefers_online_node_allowing_tool(
     other_user_node = ExecutionNode(
         id=uuid.uuid4(),
         user_id=other_user.id,
+        tenant_id=other_user.tenant_id,
         name="other-user",
         platform="linux",
         app_version="0.1.0",
@@ -104,6 +113,7 @@ async def test_stale_heartbeat_node_is_not_selected(db, test_user: User) -> None
     now = datetime.now(UTC)
     node = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="陈旧节点",
         platform="linux",
         app_version="0.1.0",
@@ -126,6 +136,7 @@ async def test_run_node_job_reports_unavailable_without_a_fresh_node(db, test_us
 
     outcome = await run_node_job(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="memory.search",
         arguments={"query": "中文"},
         db=db,
@@ -146,6 +157,7 @@ async def test_read_clipboard_reports_unavailable_without_an_online_node(
 
     outcome = await run_node_job(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="read_clipboard",
         arguments={},
         db=db,
@@ -166,6 +178,10 @@ async def _accept_late(*, user_id: uuid.UUID, delay_seconds: float) -> None:
                 select(ToolExecution).where(ToolExecution.user_id == user_id)
             )
             if execution is None:
+                # scalar 会开启隐式事务；空轮询必须立即结束事务，
+                # 否则测试失败时任务残留会以 idle in transaction 长期持锁，
+                # 阻塞后续用例的 TRUNCATE（本组用例曾因此整段挂死）。
+                await session.rollback()
                 await asyncio.sleep(0.05)
         await asyncio.sleep(delay_seconds)
         execution.status = ToolExecutionStatus.running
@@ -188,6 +204,7 @@ async def test_slow_human_approval_does_not_spend_the_transport_budget(
     monkeypatch.setattr(tool_runtime_service, "NODE_JOB_POLL_INTERVAL_SECONDS", 0.05)
     node = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="审批节点",
         platform="linux",
         app_version="0.1.0",
@@ -202,6 +219,7 @@ async def test_slow_human_approval_does_not_spend_the_transport_budget(
 
     outcome = await run_node_job(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="memory.write",
         arguments={
             "memoryId": str(uuid.uuid4()),
@@ -227,6 +245,7 @@ async def test_unapproved_job_times_out_as_approval_not_as_node_failure(
     monkeypatch.setattr(tool_runtime_service, "NODE_JOB_POLL_INTERVAL_SECONDS", 0.05)
     node = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="沉默节点",
         platform="linux",
         app_version="0.1.0",
@@ -240,6 +259,7 @@ async def test_unapproved_job_times_out_as_approval_not_as_node_failure(
 
     outcome = await run_node_job(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="memory.delete",
         arguments={"memoryId": str(uuid.uuid4())},
         db=db,

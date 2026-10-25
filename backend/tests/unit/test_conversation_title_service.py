@@ -23,6 +23,7 @@ async def _create_pending_conversation(db: AsyncSession, user: User) -> Conversa
     """创建一个正等待 AI 标题的会话（title_source 为 fallback）。"""
     conversation = Conversation(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         title="解释一下会话标题",
         model="agnes-2.5-flash",
         title_source="fallback",

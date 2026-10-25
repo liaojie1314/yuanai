@@ -40,6 +40,7 @@ async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apar
 
     assistant = Assistant(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Recovery drill assistant",
         default_model="test-model",
         is_default=True,
@@ -48,6 +49,7 @@ async def test_last_event_id_replays_terminal_events_persisted_five_minutes_apar
     await db.flush()
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="验证事件恢复",
         model="test-model",

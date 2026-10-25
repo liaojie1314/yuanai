@@ -462,6 +462,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         execution_location: str,
@@ -490,6 +491,7 @@ class ToolRuntimeService:
         )
         execution = await self.create_execution(
             user_id=user_id,
+            tenant_id=tenant_id,
             tool_name=tool_name,
             arguments=arguments,
             execution_location=execution_location,
@@ -509,6 +511,7 @@ class ToolRuntimeService:
             execution.error_code = "TOOL_APPROVAL_REQUIRED"
             approval = await ApprovalService().create_tool_request(
                 user_id=user_id,
+                tenant_id=tenant_id,
                 tool_execution_id=execution.id,
                 tool_name=tool_name,
                 arguments=arguments,
@@ -1000,6 +1003,7 @@ class ToolRuntimeService:
         server_id: uuid.UUID,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         run_id: uuid.UUID | None = None,
@@ -1086,6 +1090,7 @@ class ToolRuntimeService:
         else:
             execution = ToolExecution(
                 user_id=user_id,
+                tenant_id=tenant_id,
                 run_id=run_id,
                 tool_name=tool_name,
                 tool_version="mcp-1.0.0",
@@ -1107,6 +1112,7 @@ class ToolRuntimeService:
                 execution.error_message = "MCP 工具未声明只读，需要审批"
                 approval = await ApprovalService().create_tool_request(
                     user_id=user_id,
+                    tenant_id=tenant_id,
                     tool_execution_id=execution.id,
                     tool_name=tool_name,
                     arguments=validated_arguments,
@@ -1313,6 +1319,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         execution_location: str,
@@ -1362,6 +1369,7 @@ class ToolRuntimeService:
                 return existing
         execution = ToolExecution(
             user_id=user_id,
+            tenant_id=tenant_id,
             run_id=run_id,
             step_id=step_id,
             tool_name=tool_name,
@@ -1487,6 +1495,7 @@ class ToolRuntimeService:
             mime_type = str(result_json.get("mime_type", "text/plain"))
             artifact = await self.create_artifact(
                 user_id=execution.user_id,
+                tenant_id=execution.tenant_id,
                 data=artifact_data,
                 name=name,
                 mime_type=mime_type,
@@ -1562,6 +1571,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         data: bytes,
         name: str,
         mime_type: str,
@@ -1579,6 +1589,7 @@ class ToolRuntimeService:
         artifact = Artifact(
             id=artifact_id,
             user_id=user_id,
+            tenant_id=tenant_id,
             run_id=run_id,
             tool_execution_id=tool_execution_id,
             kind=_artifact_kind(mime_type),
@@ -1611,6 +1622,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         name: str,
         platform: str,
         app_version: str,
@@ -1623,6 +1635,7 @@ class ToolRuntimeService:
         now = datetime.now(UTC)
         node = ExecutionNode(
             user_id=user_id,
+            tenant_id=tenant_id,
             name=name,
             platform=platform,
             app_version=app_version,
@@ -2252,6 +2265,7 @@ NODE_JOB_POLL_INTERVAL_SECONDS = 0.5
 async def run_node_job(
     *,
     user_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     tool_name: str,
     arguments: dict[str, object],
     db: AsyncSession,
@@ -2277,6 +2291,7 @@ async def run_node_job(
     try:
         execution = await service.create_execution(
             user_id=user_id,
+            tenant_id=tenant_id,
             tool_name=tool_name,
             arguments=arguments,
             execution_location="desktop",

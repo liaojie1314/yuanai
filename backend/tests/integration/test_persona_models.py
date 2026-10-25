@@ -29,8 +29,16 @@ async def _user_with_assistant(db: AsyncSession) -> tuple[User, Assistant]:
         hashed_password="x",
     )
     db.add(user)
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    await ensure_personal_tenant(db, user)
     await db.flush()
-    assistant = Assistant(user_id=user.id, name="工作助理", default_model="deepseek-v4-flash")
+    assistant = Assistant(
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        name="工作助理",
+        default_model="deepseek-v4-flash",
+    )
     db.add(assistant)
     await db.flush()
     return user, assistant
@@ -41,7 +49,14 @@ async def test_persona_round_trip(db: AsyncSession) -> None:
     """人格可写入并带回默认语气与长度偏好。"""
 
     _, assistant = await _user_with_assistant(db)
-    db.add(AssistantPersona(assistant_id=assistant.id, greeting="早", forbidden_topics=["赌博"]))
+    db.add(
+        AssistantPersona(
+            assistant_id=assistant.id,
+            tenant_id=assistant.tenant_id,
+            greeting="早",
+            forbidden_topics=["赌博"],
+        )
+    )
     await db.flush()
     loaded = await db.scalar(
         select(AssistantPersona).where(AssistantPersona.assistant_id == assistant.id)
@@ -86,6 +101,7 @@ async def test_memory_assistant_id_accepts_null(db: AsyncSession) -> None:
     user, _ = await _user_with_assistant(db)
     memory = Memory(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         assistant_id=None,
         memory_type=MemoryType.profile,
         content="我在东八区",
@@ -103,6 +119,7 @@ async def test_persona_candidate_defaults_to_pending(db: AsyncSession) -> None:
     user, assistant = await _user_with_assistant(db)
     candidate = PersonaCandidate(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         field="verbosity",
         suggested_value="brief",

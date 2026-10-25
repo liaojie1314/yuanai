@@ -112,15 +112,19 @@ async def test_agent_completes_search_extract_analyze_report_chain(
 
     assistant = Assistant(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Cloud chain",
         default_model="test-model",
         is_default=True,
     )
-    conversation = Conversation(user_id=test_user.id, model="test-model")
+    conversation = Conversation(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, model="test-model"
+    )
     db.add_all([assistant, conversation])
     await db.flush()
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         conversation_id=conversation.id,
         goal="搜索资料并生成报告",

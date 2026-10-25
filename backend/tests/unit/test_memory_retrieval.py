@@ -30,11 +30,12 @@ def _embedding(*leading: float) -> list[float]:
     return [*leading, *([0.0] * (EMBEDDING_DIMENSIONS - len(leading)))]
 
 
-def _memory(assistant_id, user_id, **overrides) -> Memory:
+def _memory(assistant_id, user_id, tenant_id, **overrides) -> Memory:
     """构造一条 active 记忆，只保留测试关心的字段。"""
 
     fields: dict[str, object] = {
         "user_id": user_id,
+        "tenant_id": tenant_id,
         "assistant_id": assistant_id,
         "memory_type": MemoryType.semantic,
         "source_type": "run",
@@ -134,14 +135,22 @@ def test_rule_rerank_breaks_score_ties_by_id() -> None:
 async def test_search_filters_sensitive_and_foreign_memories_in_sql(db, test_user: User) -> None:
     """敏感记忆和其他助理的记忆不得进入召回集合。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
-    other = Assistant(user_id=test_user.id, name="另一个", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
+    other = Assistant(
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="另一个",
+        default_model="test-model",
+    )
     db.add_all([assistant, other])
     await db.flush()
     db.add_all(
         [
             Memory(
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 assistant_id=assistant.id,
                 memory_type=MemoryType.preference,
                 content="用户偏好中文输出",
@@ -150,6 +159,7 @@ async def test_search_filters_sensitive_and_foreign_memories_in_sql(db, test_use
             ),
             Memory(
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 assistant_id=assistant.id,
                 memory_type=MemoryType.profile,
                 content="用户的中文护照号",
@@ -159,6 +169,7 @@ async def test_search_filters_sensitive_and_foreign_memories_in_sql(db, test_use
             ),
             Memory(
                 user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
                 assistant_id=other.id,
                 memory_type=MemoryType.preference,
                 content="中文",
@@ -179,16 +190,28 @@ async def test_search_filters_sensitive_and_foreign_memories_in_sql(db, test_use
 async def test_vector_arm_recalls_memories_the_keyword_arm_misses(db, test_user: User) -> None:
     """向量臂必须真的落到 SQL：字面毫不相关、但 embedding 相近的记忆要被召回并排在前面。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     near = _memory(
-        assistant.id, test_user.id, content="记忆内容A", embedding=_embedding(1.0, 0.0, 0.0)
+        assistant.id,
+        test_user.id,
+        test_user.tenant_id,
+        content="记忆内容A",
+        embedding=_embedding(1.0, 0.0, 0.0),
     )
     far = _memory(
-        assistant.id, test_user.id, content="记忆内容B", embedding=_embedding(0.0, 1.0, 0.0)
+        assistant.id,
+        test_user.id,
+        test_user.tenant_id,
+        content="记忆内容B",
+        embedding=_embedding(0.0, 1.0, 0.0),
     )
-    without_embedding = _memory(assistant.id, test_user.id, content="记忆内容C")
+    without_embedding = _memory(
+        assistant.id, test_user.id, test_user.tenant_id, content="记忆内容C"
+    )
     db.add_all([near, far, without_embedding])
     await db.flush()
 
@@ -207,11 +230,13 @@ async def test_vector_arm_recalls_memories_the_keyword_arm_misses(db, test_user:
 async def test_wildcard_query_matches_only_its_literal_text(db, test_user: User) -> None:
     """查询里的 LIKE 通配符必须按字面处理，否则 "%" 会召回并刷新全部记忆。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
-    plain = _memory(assistant.id, test_user.id, content="记忆内容A")
-    literal = _memory(assistant.id, test_user.id, content="折扣 100% 已生效")
+    plain = _memory(assistant.id, test_user.id, test_user.tenant_id, content="记忆内容A")
+    literal = _memory(assistant.id, test_user.id, test_user.tenant_id, content="折扣 100% 已生效")
     db.add_all([plain, literal])
     await db.flush()
 
@@ -226,10 +251,12 @@ async def test_wildcard_query_matches_only_its_literal_text(db, test_user: User)
 async def test_blank_query_recalls_nothing(db, test_user: User) -> None:
     """空白查询不得退化成全表扫描。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
-    memory = _memory(assistant.id, test_user.id, content="记忆内容A")
+    memory = _memory(assistant.id, test_user.id, test_user.tenant_id, content="记忆内容A")
     db.add(memory)
     await db.flush()
 
@@ -244,13 +271,15 @@ async def test_blank_query_recalls_nothing(db, test_user: User) -> None:
 async def test_user_level_memory_is_accessible_to_every_assistant(db, test_user: User) -> None:
     """assistant_id 为空的记忆对该用户的任一助理都可检索（phase-7 §8.5.3）。"""
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     db.add_all(
         [
-            _memory(None, test_user.id, content="用户级共享事实"),
-            _memory(assistant.id, test_user.id, content="助理私有事实"),
+            _memory(None, test_user.id, test_user.tenant_id, content="用户级共享事实"),
+            _memory(assistant.id, test_user.id, test_user.tenant_id, content="助理私有事实"),
         ]
     )
     await db.flush()
@@ -260,7 +289,12 @@ async def test_user_level_memory_is_accessible_to_every_assistant(db, test_user:
     )
     assert {result.content for result in outcome.results} == {"用户级共享事实", "助理私有事实"}
 
-    other = Assistant(user_id=test_user.id, name="第二个", default_model="test-model")
+    other = Assistant(
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="第二个",
+        default_model="test-model",
+    )
     db.add(other)
     await db.flush()
     second = await search_active_memories(
@@ -277,12 +311,15 @@ async def test_search_does_not_bump_updated_at(db, test_user: User) -> None:
     且关键词臂以 updated_at 为次级排序键，会把上一次的赢家钉在队首反复召回。
     """
 
-    assistant = Assistant(user_id=test_user.id, name="记忆", default_model="test-model")
+    assistant = Assistant(
+        user_id=test_user.id, tenant_id=test_user.tenant_id, name="记忆", default_model="test-model"
+    )
     db.add(assistant)
     await db.flush()
     memory = _memory(
         assistant.id,
         test_user.id,
+        test_user.tenant_id,
         content="我在东八区",
         sensitivity=MemorySensitivity.personal,
     )

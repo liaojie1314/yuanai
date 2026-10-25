@@ -22,6 +22,7 @@ async def _approval_fixture(db: AsyncSession, user: User) -> tuple[AgentRun, Age
     """创建带真实外键的 Run 和审批步骤。"""
     assistant = Assistant(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         name="审批测试助理",
         default_model="test-model",
     )
@@ -29,6 +30,7 @@ async def _approval_fixture(db: AsyncSession, user: User) -> tuple[AgentRun, Age
     await db.flush()
     run = AgentRun(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="审批测试",
         model="test-model",

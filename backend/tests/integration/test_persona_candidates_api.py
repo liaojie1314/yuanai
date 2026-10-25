@@ -26,6 +26,7 @@ async def _candidate(
 
     candidate = PersonaCandidate(
         user_id=assistant.user_id,
+        tenant_id=assistant.tenant_id,
         assistant_id=assistant.id,
         field=field,
         suggested_value=value,

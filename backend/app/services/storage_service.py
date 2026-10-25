@@ -23,7 +23,9 @@ from app.core.config import settings
 
 # 允许匿名 GET 的对象前缀 —— 头像和聊天附件当前公开以简化展示；
 # 未来接入分享/私有文件流程时可改为签名 URL。
-_PUBLIC_READ_PREFIXES = ("avatars/*", "files/*", "generated/*")
+# tenant/* 是租户命名空间下的新上传 key（`tenant/{namespace}/files/…`），
+# namespace 本身是不可猜测的随机 token，公开读语义与旧 files/* 前缀保持一致。
+_PUBLIC_READ_PREFIXES = ("avatars/*", "files/*", "generated/*", "tenant/*")
 
 
 class StorageService(Protocol):

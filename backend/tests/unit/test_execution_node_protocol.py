@@ -72,6 +72,7 @@ async def _registered_node(
     private_key = _private_key()
     node, pairing_code = await service.create_pairing(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Test Desktop",
         platform="linux",
         app_version="0.1.0",
@@ -100,6 +101,7 @@ async def test_pairing_registers_ed25519_node_and_consumes_pairing_code(
     service = ToolRuntimeService()
     node, pairing_code = await service.create_pairing(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Test Desktop",
         platform="linux",
         app_version="0.1.0",
@@ -193,6 +195,7 @@ async def test_create_execution_rejects_revoked_node(db: AsyncSession, test_user
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_REVOKED"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="browser_open_url",
             arguments={"url": "https://example.com"},
             execution_location="desktop",
@@ -210,6 +213,7 @@ async def test_execution_arguments_are_aes_gcm_ciphertext_and_round_trip(
     service = ToolRuntimeService()
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -235,6 +239,7 @@ async def test_desktop_execution_requires_node_and_declared_capability(
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_REQUIRED"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="browser_open_url",
             arguments={"url": "https://example.com"},
             execution_location="desktop",
@@ -247,6 +252,7 @@ async def test_desktop_execution_requires_node_and_declared_capability(
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_TOOL_NOT_ALLOWED"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="browser_open_url",
             arguments={"url": "https://example.com"},
             execution_location="desktop",
@@ -267,6 +273,7 @@ async def test_node_result_requires_valid_signature_and_respects_size_limit(
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -296,6 +303,7 @@ async def test_terminal_result_replays_until_ack_then_stops(db: AsyncSession, te
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -328,6 +336,7 @@ async def test_node_cannot_complete_before_execution_is_running(
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -354,6 +363,7 @@ async def test_cancelled_execution_cannot_start_from_a_stale_object(
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -381,6 +391,7 @@ async def test_node_offer_is_claimed_once_until_delivery_lease_expires(
     )
     await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",
@@ -453,6 +464,7 @@ async def test_node_gateway_refreshes_state_committed_by_other_sessions(
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="browser_open_url",
         arguments={"url": "https://example.com"},
         execution_location="desktop",

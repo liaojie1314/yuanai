@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.tool_runtime import (
@@ -125,13 +125,14 @@ async def delete_tool_connection(
 
 @router.post("/tool-executions", response_model=ToolExecutionResponse, status_code=202)
 async def create_tool_execution(
-    req: ToolExecuteRequest, current_user: CurrentUser, db: DB
+    req: ToolExecuteRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> ToolExecution:
     """登记并执行低风险工具；有副作用工具只进入 waiting，不会绕过审批。"""
 
     try:
         return await runtime.create_manual_execution(
             user_id=current_user.id,
+            tenant_id=ctx[0],
             tool_name=req.tool_name,
             arguments=req.arguments,
             execution_location=req.execution_location,
@@ -229,12 +230,13 @@ async def delete_artifact(artifact_id: uuid.UUID, current_user: CurrentUser, db:
 
 @router.post("/execution-nodes/pair", response_model=ExecutionNodePairResponse, status_code=201)
 async def pair_execution_node(
-    req: ExecutionNodePairRequest, current_user: CurrentUser, db: DB
+    req: ExecutionNodePairRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> ExecutionNodePairResponse:
     """创建仅显示一次的桌面节点配对挑战。"""
 
     node, code = await runtime.create_pairing(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         name=req.name,
         platform=req.platform,
         app_version=req.app_version,
@@ -516,6 +518,7 @@ async def execute_mcp_tool(
     req: McpToolExecuteRequest,
     current_user: CurrentUser,
     db: DB,
+    ctx: TenantContext,
 ) -> ToolExecution:
     """调用明确启用的 MCP 工具；未声明只读的工具只登记为 waiting。"""
 
@@ -523,6 +526,7 @@ async def execute_mcp_tool(
         return await runtime.create_mcp_execution(
             server_id,
             user_id=current_user.id,
+            tenant_id=ctx[0],
             tool_name=req.tool_name,
             arguments=req.arguments,
             run_id=req.run_id,

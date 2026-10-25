@@ -72,6 +72,7 @@ async def test_connection_and_artifact_access_are_tenant_scoped(
     service = ToolRuntimeService()
     artifact = await service.create_artifact(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         data=b"tenant report",
         name="tenant-report.txt",
         mime_type="text/plain",
