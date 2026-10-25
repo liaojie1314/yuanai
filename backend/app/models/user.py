@@ -57,6 +57,8 @@ class User(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     mfa_secret_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 恢复码哈希记录的密文引用；明文任何地方不落库（phase-8 §9.2）
+    mfa_recovery_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # 「暂停全部 Agent 执行」的个人开关，改动走审计
     agent_paused: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

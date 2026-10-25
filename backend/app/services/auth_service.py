@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.redis import redis_client
 from app.core.security import (
     create_access_token,
+    create_mfa_token,
     create_refresh_token,
     decode_token,
     hash_password,
@@ -59,8 +60,8 @@ async def register(req: RegisterRequest, db: AsyncSession) -> AuthResponse:
     return await build_auth_response(user, db, audit_action="auth.register")
 
 
-async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
-    """邮箱 + 密码登录，返回 token 对。
+async def login(email: str, password: str, db: AsyncSession) -> AuthResponse | dict[str, object]:
+    """邮箱 + 密码登录；已启用 MFA 时返回两步质询所需字段而非 token 对。
 
     纯 GitHub 注册的用户 hashed_password 为空，此时视为凭据无效 —
     请通过 GitHub 登录 → /me/password 场景补设本地密码。
@@ -80,6 +81,20 @@ async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
         )
         await db.commit()
         raise ValueError("INVALID_CREDENTIALS")
+    # 已启用 MFA 的用户（含全部管理员角色）密码通过后不发 JWT，走两步质询
+    if user.mfa_enabled:
+        await audit_service.record(
+            db,
+            action="auth.login.mfa_pending",
+            actor=user,
+            tenant_id=user.tenant_id,
+            resource_type="user",
+            resource_id=str(user.id),
+            outcome="success",
+            detail={"method": "password"},
+        )
+        await db.commit()
+        return {"mfaRequired": True, "mfaToken": create_mfa_token(str(user.id))}
     return await build_auth_response(user, db)
 
 

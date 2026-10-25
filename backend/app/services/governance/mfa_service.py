@@ -9,15 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import uuid
+import time
+
 import pyotp
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import redis_client
 from app.core.security import hash_password, verify_password
 from app.models.user import User
 from app.services.secret_store import TenantSecretStore
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 MFA_SECRET_REF_PREFIX = "gov/mfa/secret"
 MFA_RECOVERY_REF_PREFIX = "gov/mfa/recovery"
@@ -66,7 +66,9 @@ async def begin_enrollment(db: AsyncSession, user: User) -> tuple[str, str]:
 
 
 async def _load_secret(user: User) -> str | None:
-    if not user.mfa_secret_ref or not user.mfa_secret_ref.startswith(MFA_SECRET_REF_PREFIX):
+    """从密文库读回 TOTP 密钥；值形如 ``gov/mfa/secret:<base32>``（ref 本身无该前缀）。"""
+
+    if not user.mfa_secret_ref:
         return None
     value = await (await _store(user)).get(user.id, user.mfa_secret_ref)
     if value is None or not value.startswith(f"{MFA_SECRET_REF_PREFIX}:"):
@@ -136,7 +138,7 @@ async def challenge(db: AsyncSession, user: User, code: str) -> None:
 
     secret = await _load_secret(user)
     if secret is not None and pyotp.TOTP(secret).verify(code, valid_window=1):
-        timestep = int(pyotp.TOTP(secret).timecode(__import__("time").time()))
+        timestep = int(time.time() // 30)  # pyotp 默认 30s 一片
         if not await _consume_timestep(user, timestep):
             raise MfaError("MFA_REPLAY", "验证码已被使用，请用新码")
         return
@@ -149,11 +151,11 @@ async def _consume_recovery(db: AsyncSession, user: User, code: str) -> bool:
     """恢复码一次性消费：命中的哈希行从密文记录中移除。"""
 
     ref = user.mfa_recovery_ref
-    if not ref or not ref.startswith(MFA_RECOVERY_REF_PREFIX):
+    if not ref:
         return False
     store = await _store(user)
     value = await store.get(user.id, ref)
-    if value is None:
+    if value is None or not value.startswith(f"{MFA_RECOVERY_REF_PREFIX}:"):
         return False
     payload = value[len(MFA_RECOVERY_REF_PREFIX) + 1 :]
     lines = payload.split("\n")

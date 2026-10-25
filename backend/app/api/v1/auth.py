@@ -1,10 +1,13 @@
 import uuid
 
 from fastapi import APIRouter, HTTPException, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 
 from app.api.deps import DB, CurrentUser
+from app.core.security import decode_token
 from app.models.user import User
 from app.schemas.auth import (
     AuthResponse,
@@ -24,6 +27,7 @@ from app.schemas.auth import (
     UserStatsResponse,
 )
 from app.services import auth_service, oauth_service, verify_code_service
+from app.services.governance import audit_service, mfa_service
 from app.services.oauth_service import OAuthConfigError, OAuthFlowError
 from app.services.verify_code_service import Scene, VerifyCodeError
 
@@ -95,8 +99,8 @@ async def register(req: RegisterRequest, db: DB) -> AuthResponse:
         raise HTTPException(500, {"code": "INTERNAL_ERROR", "message": "注册失败"}) from e
 
 
-@router.post("/login", response_model=AuthResponse)
-async def login(req: LoginRequest, db: DB) -> AuthResponse:
+@router.post("/login")
+async def login(req: LoginRequest, db: DB) -> AuthResponse | dict[str, object]:
     try:
         return await auth_service.login(req.email, req.password, db)
     except ValueError as e:
@@ -445,3 +449,96 @@ async def exchange_desktop_oauth_code(req: DesktopOAuthExchangeRequest) -> AuthR
             {"code": "OAUTH_CODE_INVALID", "message": "OAuth 授权码无效或已使用，请重新登录"},
         )
     return resp
+
+
+class MfaChallengeRequest(BaseModel):
+    """两步登录质询请求体。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    mfa_token: str = Field(alias="mfaToken")
+    code: str = Field(min_length=6, max_length=12)
+
+
+class MfaSetupResponse(BaseModel):
+    """MFA 绑定初始化响应：扫码用 otpauth URI。"""
+
+    otpauth_uri: str = Field(alias="otpauthUri")
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+
+
+class MfaEnableResponse(BaseModel):
+    """MFA 启用响应：恢复码明文仅此一次返回。"""
+
+    recovery_codes: list[str] = Field(alias="recoveryCodes")
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+
+
+@router.post("/mfa/setup", response_model=MfaSetupResponse)
+async def mfa_setup(current_user: CurrentUser, db: DB) -> MfaSetupResponse:
+    """生成新的 TOTP 密钥（未启用态），返回扫码 URI。"""
+
+    _, uri = await mfa_service.begin_enrollment(db, current_user)
+    return MfaSetupResponse(otpauthUri=uri)
+
+
+@router.post("/mfa/verify", response_model=MfaEnableResponse)
+async def mfa_verify(
+    req: MfaChallengeRequest, current_user: CurrentUser, db: DB
+) -> MfaEnableResponse:
+    """校验首码并启用 MFA，发放一次性恢复码。"""
+
+    try:
+        codes = await mfa_service.verify_and_enable(db, current_user, req.code)
+    except mfa_service.MfaError as e:
+        raise HTTPException(409, {"code": e.code, "message": str(e)}) from e
+    await audit_service.record(
+        db,
+        action="auth.mfa.enabled",
+        actor=current_user,
+        tenant_id=current_user.tenant_id,
+        resource_type="user",
+        resource_id=str(current_user.id),
+        outcome="success",
+    )
+    await db.commit()
+    return MfaEnableResponse(recoveryCodes=codes)
+
+
+@router.post("/mfa/challenge", response_model=AuthResponse)
+async def mfa_challenge(req: MfaChallengeRequest, db: DB) -> AuthResponse:
+    """两步登录质询：校验 TOTP/恢复码后发放正式 token 对。"""
+
+    payload = decode_token(req.mfa_token)
+    if payload.get("type") != "mfa":
+        raise HTTPException(401, {"code": "MFA_TOKEN_INVALID", "message": "质询令牌无效"})
+    user = await db.get(User, uuid.UUID(str(payload["sub"])))
+    if user is None or not user.mfa_enabled:
+        raise HTTPException(401, {"code": "MFA_NOT_ENROLLED", "message": "MFA 未启用"})
+    try:
+        await mfa_service.challenge(db, user, req.code)
+    except mfa_service.MfaError as e:
+        await audit_service.record(
+            db,
+            action="auth.mfa.challenge",
+            actor=user,
+            tenant_id=user.tenant_id,
+            resource_type="user",
+            resource_id=str(user.id),
+            outcome="failure",
+            detail={"reason": e.code},
+        )
+        await db.commit()
+        raise HTTPException(401, {"code": e.code, "message": str(e)}) from e
+    return await auth_service.build_auth_response(user, db, audit_action="auth.login.mfa")
+
+
+@router.delete("/mfa", status_code=204)
+async def mfa_disable(req: MfaChallengeRequest, current_user: CurrentUser, db: DB) -> Response:
+    """校验有效 TOTP 码后关闭 MFA。"""
+
+    try:
+        await mfa_service.disable(db, current_user, req.code)
+    except mfa_service.MfaError as e:
+        raise HTTPException(409, {"code": e.code, "message": str(e)}) from e
+    return Response(status_code=204)

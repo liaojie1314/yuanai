@@ -29,6 +29,7 @@ dependencies = [
     "transformers==4.48.3",
     "PyYAML>=6.0.0",
     "python-pptx>=1.0.0",
+    "pyotp>=2.10.0",
 ]
 
 [project.optional-dependencies]

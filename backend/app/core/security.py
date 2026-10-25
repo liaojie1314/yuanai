@@ -33,6 +33,19 @@ def create_access_token(subject: str) -> str:
     )
 
 
+def create_mfa_token(subject: str) -> str:
+    """两步登录质询令牌：5 分钟有效，只能换正式 token，不构成会话。"""
+    issued_at = datetime.now(UTC)
+    expire = issued_at + timedelta(minutes=5)
+    return str(
+        jwt.encode(
+            {"sub": subject, "exp": expire, "iat": issued_at, "type": "mfa"},
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+    )
+
+
 def create_refresh_token(subject: str) -> str:
     expire = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)
     return str(

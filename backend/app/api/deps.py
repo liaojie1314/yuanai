@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.user import User
+from app.services.governance.mfa_service import admin_role_required_mfa
 from app.services.governance.rbac_service import PERMISSIONS, has_permission
 
 security = HTTPBearer()
@@ -101,6 +102,15 @@ def require_permission(perm: str) -> Callable[[User], Awaitable[User]]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"code": "GOV_PERMISSION_DENIED", "message": "没有执行该操作的权限"},
+            )
+        # 管理员角色强制 MFA：未绑定者一切 admin 权限点 403，引导先完成绑定
+        if admin_role_required_mfa(current_user.role) and not current_user.mfa_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "MFA_ENROLLMENT_REQUIRED",
+                    "message": "管理员操作前须先在设置中绑定 MFA",
+                },
             )
         return current_user
 
