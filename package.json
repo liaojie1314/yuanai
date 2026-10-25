@@ -64,6 +64,7 @@
     "test:e2e": "turbo run test:e2e",
     "test:coverage": "turbo run test:coverage",
     "test:scripts": "node --test scripts/*.test.mjs",
+    "sbom:generate": "node scripts/generate-sbom.mjs",
     "prepare": "husky"
   },
   "devDependencies": {
