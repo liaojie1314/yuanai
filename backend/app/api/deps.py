@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.user import User
+from app.services.governance.rbac_service import PERMISSIONS, has_permission
 
 security = HTTPBearer()
 
@@ -35,6 +37,12 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "AUTH_TOKEN_INVALID", "message": "用户不存在"},
+        )
+    # 运营停用的账户立即失效：即使 access token 未过期也拒绝（spec §5.1）
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "AUTH_ACCOUNT_DISABLED", "message": "账户已被停用"},
         )
     session_issued_at = payload.get("session_issued_at")
     if user.password_changed_at and (
@@ -69,3 +77,31 @@ async def get_tenant_ctx(current_user: CurrentUser) -> TenantCtx:
 
 
 TenantContext = Annotated[TenantCtx, Depends(get_tenant_ctx)]
+
+
+def require_permission(perm: str) -> Callable[[User], Awaitable[User]]:
+    """生成校验单个权限点的 FastAPI 依赖工厂（spec §5.1）。
+
+    权限点必须在 ``PERMISSIONS`` 全集内，否则工厂阶段直接抛 ``ValueError``，
+    让拼写错误在启动时暴露而不是静默 403。判定走 ``has_permission``，
+    未授权统一返回 403 ``GOV_PERMISSION_DENIED``。
+
+    用法::
+
+        router = APIRouter(
+            dependencies=[Depends(require_permission("admin.runs:read"))],
+        )
+    """
+
+    if perm not in PERMISSIONS:
+        raise ValueError(f"未知权限点: {perm}")
+
+    async def _check(current_user: CurrentUser) -> User:
+        if not has_permission(current_user.role, perm):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "GOV_PERMISSION_DENIED", "message": "没有执行该操作的权限"},
+            )
+        return current_user
+
+    return _check

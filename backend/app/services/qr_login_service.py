@@ -241,7 +241,7 @@ async def exchange_challenge(*, request: QRLoginExchangeRequest, db: AsyncSessio
     stored.consumed_at = datetime.now(UTC)
     db.add(QRLoginEvent(challenge_id=stored.id, actor_user_id=user.id, action="consumed"))
     await db.commit()
-    return await build_auth_response(user)
+    return await build_auth_response(user, db)
 
 
 async def _get_challenge(*, challenge: str, db: AsyncSession) -> QRLoginChallenge:

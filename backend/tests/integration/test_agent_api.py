@@ -490,12 +490,13 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
 
 
 @pytest.mark.asyncio
-async def test_admin_summary_requires_allowlisted_user(
+async def test_admin_summary_denies_user_without_permission(
     client: AsyncClient, auth_headers: dict[str, str]
 ) -> None:
-    """普通登录用户不能访问运营摘要。"""
+    """普通登录用户（user 角色）没有 admin.runs:read，不能访问运营摘要。"""
     response = await client.get("/api/v1/admin/agent-runs", headers=auth_headers)
     assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "GOV_PERMISSION_DENIED"
 
 
 @pytest.mark.asyncio
@@ -503,8 +504,7 @@ async def test_admin_detail_redacts_user_identity_and_goal(
     client: AsyncClient,
     db: AsyncSession,
     test_user: User,
-    auth_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    admin_auth_headers: dict[str, str],
 ) -> None:
     """运营详情只返回哈希用户标识，不返回目标或原始用户 UUID。"""
     assistant = await _assistant(db, test_user)
@@ -518,9 +518,8 @@ async def test_admin_detail_redacts_user_identity_and_goal(
     )
     db.add(run)
     await db.commit()
-    monkeypatch.setattr(settings, "agent_admin_user_ids", str(test_user.id))
 
-    response = await client.get(f"/api/v1/admin/agent-runs/{run.id}", headers=auth_headers)
+    response = await client.get(f"/api/v1/admin/agent-runs/{run.id}", headers=admin_auth_headers)
 
     assert response.status_code == 200
     payload = response.json()

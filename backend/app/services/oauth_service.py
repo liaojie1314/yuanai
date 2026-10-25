@@ -400,7 +400,7 @@ async def complete_google_native_login(raw_id_token: str, db: AsyncSession) -> A
     # 复用 auth_service 的 refresh token 写 Redis 逻辑，避免两处代码分叉
     from app.services.auth_service import build_auth_response
 
-    return await build_auth_response(user)
+    return await build_auth_response(user, db)
 
 
 async def _link_or_create_user(provider: str, profile: dict[str, str], db: AsyncSession) -> User:
@@ -484,7 +484,7 @@ async def complete_github_callback(
     # 复用 auth_service 的 refresh token 写 Redis 逻辑，避免两处代码分叉
     from app.services.auth_service import build_auth_response
 
-    resp = await build_auth_response(user)
+    resp = await build_auth_response(user, db)
     return resp, platform
 
 
@@ -506,7 +506,7 @@ async def complete_google_callback(
 
     from app.services.auth_service import build_auth_response
 
-    resp = await build_auth_response(user)
+    resp = await build_auth_response(user, db)
     return resp, platform
 
 

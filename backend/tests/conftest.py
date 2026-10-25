@@ -73,7 +73,6 @@ _TRUNCATE_SQL = text(
     "skill_evaluations, skill_installations, skill_versions, skills, "
     "automation_runs, automation_triggers, automations, webhook_endpoints, "
     "agent_events, agent_steps, approval_requests, agent_runs, assistants, "
-    "feature_flags, safety_events, "
     "tenants, users "
     "RESTART IDENTITY CASCADE"
 )
@@ -251,3 +250,84 @@ def auth_headers(test_user: User) -> dict[str, str]:
     """返回携带有效 access token 的 Authorization 头。"""
     token = create_access_token(str(test_user.id))
     return {"Authorization": f"Bearer {token}"}
+
+
+async def _user_with_role(db: AsyncSession, *, role: str, email: str, username: str) -> User:
+    """按角色创建绑定 personal 租户的测试用户（密码: Test1234!）。"""
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        username=username,
+        hashed_password=hash_password("Test1234!"),
+        role=role,
+    )
+    db.add(user)
+    await db.flush()
+    await ensure_personal_tenant(db, user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+def _headers_for(user: User) -> dict[str, str]:
+    """为指定用户签发 access token 并组装 Authorization 头。"""
+    token = create_access_token(str(user.id))
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def admin_user(db: AsyncSession) -> User:
+    """platform_admin 角色测试用户（权限矩阵全量）。"""
+    return await _user_with_role(
+        db, role="platform_admin", email="admin@example.com", username="adminuser"
+    )
+
+
+@pytest.fixture
+def admin_auth_headers(admin_user: User) -> dict[str, str]:
+    """platform_admin 用户的 Authorization 头。"""
+    return _headers_for(admin_user)
+
+
+@pytest.fixture
+async def operator_user(db: AsyncSession) -> User:
+    """operator 角色测试用户（运营只读 + 工具/节点/模型写）。"""
+    return await _user_with_role(
+        db, role="operator", email="operator@example.com", username="operatoruser"
+    )
+
+
+@pytest.fixture
+def operator_auth_headers(operator_user: User) -> dict[str, str]:
+    """operator 用户的 Authorization 头。"""
+    return _headers_for(operator_user)
+
+
+@pytest.fixture
+async def support_user(db: AsyncSession) -> User:
+    """support 角色测试用户（仅脱敏诊断）。"""
+    return await _user_with_role(
+        db, role="support", email="support@example.com", username="supportuser"
+    )
+
+
+@pytest.fixture
+def support_auth_headers(support_user: User) -> dict[str, str]:
+    """support 用户的 Authorization 头。"""
+    return _headers_for(support_user)
+
+
+@pytest.fixture
+async def security_admin_user(db: AsyncSession) -> User:
+    """security_admin 角色测试用户（审计/策略/break-glass 安全簇）。"""
+    return await _user_with_role(
+        db, role="security_admin", email="security@example.com", username="securityuser"
+    )
+
+
+@pytest.fixture
+def security_admin_auth_headers(security_admin_user: User) -> dict[str, str]:
+    """security_admin 用户的 Authorization 头。"""
+    return _headers_for(security_admin_user)

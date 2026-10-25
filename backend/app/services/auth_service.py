@@ -25,6 +25,10 @@ from app.schemas.auth import (
     UserStatsResponse,
 )
 from app.services import verify_code_service
+from app.services.governance.tenant_service import (
+    ensure_personal_tenant,
+    ensure_platform_admin,
+)
 
 
 async def register(req: RegisterRequest, db: AsyncSession) -> AuthResponse:
@@ -51,7 +55,7 @@ async def register(req: RegisterRequest, db: AsyncSession) -> AuthResponse:
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    return await build_auth_response(user)
+    return await build_auth_response(user, db)
 
 
 async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
@@ -64,7 +68,7 @@ async def login(email: str, password: str, db: AsyncSession) -> AuthResponse:
     user = result.scalar_one_or_none()
     if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
         raise ValueError("INVALID_CREDENTIALS")
-    return await build_auth_response(user)
+    return await build_auth_response(user, db)
 
 
 async def refresh_token(token: str) -> str:
@@ -166,8 +170,17 @@ async def delete_account(user: User, db: AsyncSession) -> None:
     await db.commit()
 
 
-async def build_auth_response(user: User) -> AuthResponse:
-    """构建 AuthResponse 并将当前登录会话的 refresh token 存入 Redis。"""
+async def build_auth_response(user: User, db: AsyncSession) -> AuthResponse:
+    """构建 AuthResponse 并将当前登录会话的 refresh token 存入 Redis。
+
+    注册、登录、OAuth 回调、Google 原生、扫码兑换等所有发 token 的成功路径
+    都汇聚到这里，借此统一做治理收口：personal 租户懒建（幂等，存量用户在
+    下次登录时自动补齐）与平台管理员白名单授予（spec §5.1 引导语义）。
+    """
+    await ensure_personal_tenant(db, user)
+    await ensure_platform_admin(db, user)
+    await db.commit()
+
     access_token = create_access_token(str(user.id))
     token = create_refresh_token(str(user.id))
     session_id = decode_token(token).get("jti")
