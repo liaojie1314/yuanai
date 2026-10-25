@@ -8,6 +8,7 @@ import signal
 import uuid
 from collections.abc import Awaitable, Callable
 
+from opentelemetry import context as otel_context
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -18,6 +19,8 @@ from app.models.approval import ApprovalRequest, ApprovalStatus
 from app.models.assistant import Assistant
 from app.models.persona import AssistantPersona
 from app.models.user import User
+from app.observability.tracing import extract_queue_context
+from app.observability.tracing import setup as setup_tracing
 from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.agent.errors import AgentErrorCode
 from app.services.agent.event_service import EventStore
@@ -74,6 +77,24 @@ class AgentRunCancelledError(RuntimeError):
 
 
 async def execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
+    """在队列项携带的 trace 上下文中执行一次有界 Agent 任务。
+
+    ``trace_context`` 存在时恢复 W3C 链路（agent.run 等子 span 串联到入队侧）；
+    旧负载无该字段时完全 no-op。
+    """
+
+    if item.trace_context is None:
+        await _execute_agent_run(item, token)
+        return
+    context = extract_queue_context(item.trace_context)
+    attached = otel_context.attach(context)
+    try:
+        await _execute_agent_run(item, token)
+    finally:
+        otel_context.detach(attached)
+
+
+async def _execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
     """加载租户 Run 并通过 AgentCoordinator 执行一次有界 Agent 任务。"""
 
     async with AsyncSessionLocal() as db:
@@ -259,8 +280,13 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 
 
 async def main() -> None:
-    """启动独立 Agent worker 进程。"""
+    """启动独立 Agent worker 进程。
 
+    与 API 进程一致：未配置 OTLP 端点时追踪 no-op；配置了端点时 worker 侧
+    也初始化 provider，续链后的 agent.run span 才能真正导出。
+    """
+
+    setup_tracing()
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await AgentWorker(AgentQueue(redis_client)).run(stop_event)

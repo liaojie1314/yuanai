@@ -190,3 +190,8 @@ AGENT_TOKENS_TOTAL: Final = Counter(
 AGENT_ESTIMATED_COST_USD: Final = Counter(
     "agent_estimated_cost_usd", "Agent Run 的估算成本（美元）", ("model",)
 )
+
+# ── Phase 8 §10.3 治理指标 ────────────────────────────────────────────────
+GOV_REDACTION_DROPPED_TOTAL: Final = Counter(
+    "gov_redaction_dropped_total", "Trace attribute 白名单外被丢弃的键计数", ("key",)
+)

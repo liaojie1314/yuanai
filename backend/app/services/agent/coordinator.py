@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
+from opentelemetry import trace
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +37,15 @@ from app.models.message import Message, MessageRole
 from app.models.safety_event import SafetySeverity
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
 from app.models.user import User
+from app.observability.tracing import (
+    SPAN_AGENT_RUN,
+    SPAN_APPROVAL_WAIT,
+    SPAN_CONTEXT_BUILD,
+    SPAN_MEMORY_EXTRACT,
+    SPAN_MODEL_CALL,
+    SPAN_POLICY_EVALUATE,
+    SPAN_TOOL_EXECUTE,
+)
 from app.schemas.knowledge import KnowledgeCitation
 from app.schemas.memory import MEMORY_SEARCH_MAX_QUERY_CHARS, MemoryContextItem
 from app.services import ai_service
@@ -151,6 +161,7 @@ class AgentCoordinator:
         tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
         approval_service: ApprovalService | None = None,
         metrics: AgentMetrics | None = None,
+        tracer: trace.Tracer | None = None,
     ) -> None:
         if max_model_retries < 0:
             raise ValueError("max_model_retries must be non-negative")
@@ -167,6 +178,9 @@ class AgentCoordinator:
         self._tool_timeout_seconds = tool_timeout_seconds
         self._approval_service = approval_service or ApprovalService()
         self._metrics = metrics or AgentMetrics()
+        # 无 provider 时 get_tracer 返回 no-op tracer，span 创建近似零开销；
+        # 测试可注入带 InMemory 导出器的 tracer 断言 span 树。
+        self._tracer = tracer or trace.get_tracer(__name__)
         self._tool_runtime = ToolRuntimeService(tool_registry, secret_store=TenantSecretStore())
 
     async def run(
@@ -195,17 +209,29 @@ class AgentCoordinator:
         else:
             self._prices = None
             self._effective_policy = None
-        result = await self._run_bounded_loop(
-            run,
-            started=started,
-            db=db,
-            user_instructions=user_instructions,
-            persona_fragment=persona_fragment,
-            history=history,
-            cancellation=cancellation,
-            enable_thinking=enable_thinking,
-            approval_id=approval_id,
-        )
+        # attributes 只放白名单键（redaction 兜底过滤其余），不含任何正文或凭据。
+        with self._tracer.start_as_current_span(
+            SPAN_AGENT_RUN,
+            attributes={
+                "run_id": str(run.id),
+                "model": run.model,
+                "tenant_id": str(run.tenant_id),
+            },
+        ) as run_span:
+            result = await self._run_bounded_loop(
+                run,
+                started=started,
+                db=db,
+                user_instructions=user_instructions,
+                persona_fragment=persona_fragment,
+                history=history,
+                cancellation=cancellation,
+                enable_thinking=enable_thinking,
+                approval_id=approval_id,
+            )
+            run_span.set_attribute("status", result.status.value)
+            if result.error_code is not None:
+                run_span.set_attribute("error_code", result.error_code.value)
         self._record_run_metrics(
             run,
             result,
@@ -286,7 +312,8 @@ class AgentCoordinator:
             return self._failure(run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽")
         run.status = AgentRunStatus.running
         await self._emit(run, "run_started", {"model": run.model, "max_steps": max_steps})
-        memory_context = await self._memory_context(run, db)
+        with self._tracer.start_as_current_span(SPAN_MEMORY_EXTRACT):
+            memory_context = await self._memory_context(run, db)
         knowledge_context = await self._knowledge_context(run, db)
         if knowledge_context:
             await self._emit(
@@ -299,14 +326,15 @@ class AgentCoordinator:
                     ]
                 },
             )
-        messages = self._context_builder.build(
-            goal=run.goal,
-            user_instructions=user_instructions,
-            persona_fragment=persona_fragment,
-            history=history,
-            memories=memory_context,
-            knowledge=knowledge_context,
-        )
+        with self._tracer.start_as_current_span(SPAN_CONTEXT_BUILD):
+            messages = self._context_builder.build(
+                goal=run.goal,
+                user_instructions=user_instructions,
+                persona_fragment=persona_fragment,
+                history=history,
+                memories=memory_context,
+                knowledge=knowledge_context,
+            )
         tools = [self._tool_definition(spec) for spec in self._tool_registry.list_specs()]
         content = ""
         thinking = ""
@@ -329,13 +357,16 @@ class AgentCoordinator:
             self._add_step(run, AgentStepKind.model, {"message_count": len(messages)})
             await self._emit(run, "step_started", {"sequence": run.current_step, "kind": "model"})
             try:
-                events = await self._collect_model_events(
-                    run.model,
-                    messages,
-                    tools,
-                    cancellation=cancellation,
-                    enable_thinking=enable_thinking,
-                )
+                with self._tracer.start_as_current_span(
+                    SPAN_MODEL_CALL, attributes={"model": run.model}
+                ):
+                    events = await self._collect_model_events(
+                        run.model,
+                        messages,
+                        tools,
+                        cancellation=cancellation,
+                        enable_thinking=enable_thinking,
+                    )
             except AgentCoordinatorError as error:
                 return self._finish(run, AgentRunStatus.cancelled, error.code, error.message)
             if not events:
@@ -513,58 +544,68 @@ class AgentCoordinator:
                             )
                     except ToolRuntimeError as error:
                         return self._failure(run, AgentErrorCode.TOOL_FAILED, str(error), error)
-                if self._effective_policy is not None:
-                    allowed, deny_code = governance_policy.tool_decision(
-                        spec, self._effective_policy
-                    )
-                    if not allowed:
-                        decision = PolicyDecision(False, deny_code or "TOOL_DENIED")
+                with self._tracer.start_as_current_span(
+                    SPAN_POLICY_EVALUATE, attributes={"tool": call.name}
+                ):
+                    if self._effective_policy is not None:
+                        allowed, deny_code = governance_policy.tool_decision(
+                            spec, self._effective_policy
+                        )
+                        if not allowed:
+                            decision = PolicyDecision(False, deny_code or "TOOL_DENIED")
+                        else:
+                            decision = self._policy.decide(spec)
                     else:
                         decision = self._policy.decide(spec)
-                else:
-                    decision = self._policy.decide(spec)
                 if not decision.allowed:
                     if approval_id is None:
-                        approval_step = AgentStep(
-                            id=uuid.uuid4(),
-                            run_id=run.id,
-                            sequence=run.current_step + 1,
-                            kind=AgentStepKind.approval,
-                            status=AgentStepStatus.waiting,
-                            input_json={
-                                "name": call.name,
-                                "execution_location": execution_location,
-                            },
-                        )
-                        run.current_step += 1
-                        run.steps.append(approval_step)
-                        await self._approval_service.create_request(
-                            run=run,
-                            step=approval_step,
-                            tool_name=call.name,
-                            arguments=arguments,
-                            risk_level=self._approval_risk(spec.risk_level),
-                            execution_location=execution_location,
-                            action_summary=f"执行工具 {call.name}",
-                            db=db,
-                        )
-                        if execution is not None and db is not None:
-                            execution.step_id = approval_step.id
-                            execution.status = ToolExecutionStatus.waiting
-                            execution.error_code = AgentErrorCode.TOOL_APPROVAL_REQUIRED.value
-                            execution.error_message = "工具执行需要审批"
-                            await db.flush()
-                        run.status = AgentRunStatus.waiting_approval
-                        await self._emit(
-                            run,
-                            "approval_required",
-                            {"tool_name": call.name, "execution_location": execution_location},
-                        )
-                        return CoordinatorResult(
-                            status=AgentRunStatus.waiting_approval,
-                            error_code=AgentErrorCode.TOOL_APPROVAL_REQUIRED,
-                            error_message="工具执行需要审批",
-                        )
+                        with self._tracer.start_as_current_span(
+                            SPAN_APPROVAL_WAIT,
+                            attributes={"tool": call.name, "status": "waiting"},
+                        ):
+                            approval_step = AgentStep(
+                                id=uuid.uuid4(),
+                                run_id=run.id,
+                                sequence=run.current_step + 1,
+                                kind=AgentStepKind.approval,
+                                status=AgentStepStatus.waiting,
+                                input_json={
+                                    "name": call.name,
+                                    "execution_location": execution_location,
+                                },
+                            )
+                            run.current_step += 1
+                            run.steps.append(approval_step)
+                            await self._approval_service.create_request(
+                                run=run,
+                                step=approval_step,
+                                tool_name=call.name,
+                                arguments=arguments,
+                                risk_level=self._approval_risk(spec.risk_level),
+                                execution_location=execution_location,
+                                action_summary=f"执行工具 {call.name}",
+                                db=db,
+                            )
+                            if execution is not None and db is not None:
+                                execution.step_id = approval_step.id
+                                execution.status = ToolExecutionStatus.waiting
+                                execution.error_code = AgentErrorCode.TOOL_APPROVAL_REQUIRED.value
+                                execution.error_message = "工具执行需要审批"
+                                await db.flush()
+                            run.status = AgentRunStatus.waiting_approval
+                            await self._emit(
+                                run,
+                                "approval_required",
+                                {
+                                    "tool_name": call.name,
+                                    "execution_location": execution_location,
+                                },
+                            )
+                            return CoordinatorResult(
+                                status=AgentRunStatus.waiting_approval,
+                                error_code=AgentErrorCode.TOOL_APPROVAL_REQUIRED,
+                                error_message="工具执行需要审批",
+                            )
                     try:
                         await self._approval_service.authorize_execution(
                             approval_id,
@@ -616,14 +657,17 @@ class AgentCoordinator:
                         timeout = min(self._tool_timeout_seconds, float(spec.timeout_seconds))
                         if remaining is not None:
                             timeout = min(timeout, remaining)
-                        output = await asyncio.wait_for(
-                            self._tool_registry.execute(
-                                call.name,
-                                arguments,
-                                context=ToolContext(user_id=run.user_id, db=db),
-                            ),
-                            timeout=timeout,
-                        )
+                        with self._tracer.start_as_current_span(
+                            SPAN_TOOL_EXECUTE, attributes={"tool": call.name}
+                        ):
+                            output = await asyncio.wait_for(
+                                self._tool_registry.execute(
+                                    call.name,
+                                    arguments,
+                                    context=ToolContext(user_id=run.user_id, db=db),
+                                ),
+                                timeout=timeout,
+                            )
                     except TimeoutError as error:
                         if execution is not None and db is not None:
                             await self._tool_runtime.fail_execution(

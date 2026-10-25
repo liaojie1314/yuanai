@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     # 第三方 payload 是不可信输入，进入 Run 目标前必须截断并显式围栏。
     webhook_payload_context_max_chars: int = 2_000
 
-    # ── 治理与多租户（Phase 8）─────────────────────────────────
+    # ── 治理与多租户─────────────────────────────────
     # 平台管理员引导白名单：逗号分隔的用户 ID（容忍空格）；登录时据此授予
     # platform_admin 角色，取代散落的 is_admin 判断。
     platform_admin_user_ids: str = ""
@@ -226,6 +226,13 @@ class Settings(BaseSettings):
     agent_default_max_duration_seconds: int = 900
     # 同一 Run 恢复重投的最大次数，超过后置 failed 并推入 DLQ，禁止自动重放。
     agent_max_reenqueue: int = 3
+
+    # ── 可观测性────────────────────────────────
+    # OTel Collector 的 OTLP/HTTP 接收地址（如 http://127.0.0.1:4318）；
+    # 为空时追踪完全 no-op，不创建任何 provider 或后台导出线程。
+    otel_exporter_otlp_endpoint: str = ""
+    # Sentry/GlitchTip DSN；为空时不初始化 sentry_sdk。
+    sentry_dsn: str = ""
 
 
 settings = Settings()  # type: ignore[call-arg]

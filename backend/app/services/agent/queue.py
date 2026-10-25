@@ -10,6 +10,7 @@ from typing import Protocol, cast
 from redis.exceptions import RedisError
 
 from app.core.redis import redis_client
+from app.observability.tracing import current_trace_context
 
 LEASE_TTL_SECONDS = 60
 LEASE_RENEW_INTERVAL_SECONDS = 20
@@ -78,10 +79,15 @@ class AsyncRedisLike(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class QueueItem:
-    """队列中的租户与 Run 标识，不携带目标或凭据。"""
+    """队列中的租户与 Run 标识，不携带目标或凭据。
+
+    ``trace_context`` 是当前 span 的 W3C traceparent，用于 worker 进程续链；
+    旧负载没有该字段时反序列化为 None（兼容）。
+    """
 
     tenant_id: uuid.UUID
     run_id: uuid.UUID
+    trace_context: str | None = None
 
 
 def _identifier(value: uuid.UUID) -> str:
@@ -140,7 +146,15 @@ class AgentQueue:
         added = await self._redis.sadd(pending_key, item_key)
         if added == 0:
             return False
-        payload = self._encode_item(QueueItem(tenant_id=tenant_id, run_id=run_id))
+        # 跨进程串联：把当前 span 的 traceparent 带进队列项；
+        # 无活跃 span（或未启用追踪）时为 None，负载保持旧形态。
+        payload = self._encode_item(
+            QueueItem(
+                tenant_id=tenant_id,
+                run_id=run_id,
+                trace_context=current_trace_context(),
+            )
+        )
         try:
             await self._redis.rpush(self.queue_key(), payload)
         except (RedisError, OSError):
@@ -231,22 +245,30 @@ class AgentQueue:
 
     @staticmethod
     def _encode_item(item: QueueItem) -> str:
-        """编码队列项，保证 processing ack 使用稳定字节序列。"""
+        """编码队列项，保证 processing ack 使用稳定字节序列。
 
-        return json.dumps(
-            {"tenant_id": _identifier(item.tenant_id), "run_id": _identifier(item.run_id)},
-            separators=(",", ":"),
-        )
+        ``trace_context`` 仅在非空时写入，未启用追踪时负载与旧版本完全一致。
+        """
+
+        payload: dict[str, str] = {
+            "tenant_id": _identifier(item.tenant_id),
+            "run_id": _identifier(item.run_id),
+        }
+        if item.trace_context is not None:
+            payload["trace_context"] = item.trace_context
+        return json.dumps(payload, separators=(",", ":"))
 
     @staticmethod
     def _decode_item(payload: str) -> QueueItem:
-        """解析并校验不含敏感信息的队列项。"""
+        """解析并校验不含敏感信息的队列项；缺 trace_context 的旧负载兼容。"""
 
         try:
             data = json.loads(payload)
+            trace_context = data.get("trace_context")
             return QueueItem(
                 tenant_id=uuid.UUID(str(data["tenant_id"])),
                 run_id=uuid.UUID(str(data["run_id"])),
+                trace_context=str(trace_context) if trace_context is not None else None,
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise ValueError("Agent queue payload is invalid") from error

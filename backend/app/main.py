@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.api.v1 import (
     admin_agent,
@@ -29,7 +30,10 @@ from app.api.v1 import (
 )
 from app.api.v1 import files as files_router
 from app.core.config import settings
+from app.core.database import engine
 from app.core.metrics import render_metrics
+from app.core.redis import redis_client
+from app.observability import tracing
 
 
 @asynccontextmanager
@@ -38,11 +42,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     Startup：
       - 若使用 S3 后端，确保目标 bucket 存在（MinIO 首次启动时需自动创建）。
+      - 初始化 OTel 追踪（未配置 OTLP 端点时 no-op）与 Sentry（未配置 DSN 时不初始化）。
     Shutdown：显式关闭所有 AI 单例 client，规避 httpx GC 时的
     ``AsyncHttpxClientWrapper.__del__`` 报错。
     """
     # ── startup ──────────────────────────────────────────────
-    from app.core.database import engine
     from app.services.ai_service import _AI_CLIENTS
     from app.services.media_generation_service import run_media_generation_worker
     from app.services.storage_service import storage
@@ -56,6 +60,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # 本次 lifespan 并不拥有它们，关闭阶段 await close() 会报 "Event loop is closed"。
     # 已关闭的循环上无法再关它的 socket，只能丢弃引用，交给 GC。
     _AI_CLIENTS.clear()
+    # 可观测性初始化：无 OTLP 端点 / Sentry DSN 时均为 no-op，主链路零影响。
+    provider = tracing.setup()
+    if provider is not None:
+        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+        FastAPIInstrumentor.instrument_app(_app, tracer_provider=provider)
+    if settings.sentry_dsn:
+        import sentry_sdk
+
+        sentry_sdk.init(dsn=settings.sentry_dsn)
     if hasattr(storage, "ensure_bucket"):
         try:
             await storage.ensure_bucket()
@@ -127,8 +141,40 @@ app.include_router(webhooks.router, prefix="/api/v1")
 
 
 @app.get("/health")
-async def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+async def health_check() -> dict[str, object]:
+    """健康检查：逐组件探活 DB 与 Redis，各 1 秒超时。
+
+    失败组件如实标 ``fail`` 且整体状态为 ``degraded``，HTTP 仍返回 200 ——
+    探针只判断进程可达，组件级故障交给告警按 ``components`` 字段处理。
+    """
+
+    components = {"db": await _check_database(), "redis": await _check_redis()}
+    status = "ok" if all(value == "ok" for value in components.values()) else "degraded"
+    return {"status": status, "components": components}
+
+
+async def _check_database() -> str:
+    """执行一次 ``SELECT 1``，1 秒内未完成或出错按组件不可用处理。"""
+
+    try:
+        async with asyncio.timeout(1.0):
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+    except Exception:
+        # 任何失败（连接、认证、超时）都等价：组件当前不可用。
+        return "fail"
+    return "ok"
+
+
+async def _check_redis() -> str:
+    """执行一次 Redis ``PING``，1 秒内未完成或出错按组件不可用处理。"""
+
+    try:
+        async with asyncio.timeout(1.0):
+            await redis_client.ping()
+    except Exception:
+        return "fail"
+    return "ok"
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
