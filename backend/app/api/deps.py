@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,22 +54,20 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 
 
 async def get_mfa_enrollment_user(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)], db: DB
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)],
+    db: DB,
+    request: Request,
 ) -> User:
     """绑定入口允许受限首次绑定令牌；普通会话仍经完整认证边界。"""
+    action = "auth.mfa.setup" if request.url.path.endswith("/setup") else "auth.mfa.enabled"
     try:
-        payload = decode_token(credentials.credentials)
-        if payload.get("type") == "mfa_enrollment":
-            return await auth_service.resolve_mfa_user(credentials.credentials, db, enrollment=True)
+        return await auth_service.resolve_mfa_user(
+            credentials.credentials, db, enrollment=True, audit_action=action
+        )
     except auth_service.AuthError as error:
         raise HTTPException(
             error.status_code, {"code": error.code, "message": str(error)}
         ) from error
-    except ValueError as error:
-        raise HTTPException(
-            401, {"code": "MFA_TOKEN_INVALID", "message": "安全验证已过期或无效，请重新登录"}
-        ) from error
-    return await get_current_user(credentials, db)
 
 
 MfaEnrollmentUser = Annotated[User, Depends(get_mfa_enrollment_user)]

@@ -193,9 +193,11 @@ async def _verify_totp(user: User, code: str) -> None:
         raise MfaError("MFA_REPLAY", "验证码已使用，请等待验证器生成新码")
 
 
-async def verify_and_enable(db: AsyncSession, user: User, code: str) -> list[str]:
-    """原子完成首次绑定，首码也须一次性消费；恢复码明文只返回一次。"""
-    async with _audited(db, user, "auth.mfa.enabled"):
+async def verify_and_enable(
+    db: AsyncSession, user: User, code: str, *, commit: bool = True
+) -> list[str]:
+    """验证首码并准备绑定；登录协调者可将会话准备纳入同一提交边界。"""
+    async with _audited(db, user, "auth.mfa.enabled", commit=commit):
         await _lock_user(db, user)
         if user.mfa_enabled:
             raise MfaError("MFA_ALREADY_ENABLED", "两步验证已启用", 409)
@@ -206,7 +208,8 @@ async def verify_and_enable(db: AsyncSession, user: User, code: str) -> list[str
         ref = await (await _store(user)).put(user.id, f"{MFA_RECOVERY_REF_PREFIX}:{hashed}")
         user.mfa_recovery_ref = ref
         user.mfa_enabled = True
-    await _cleanup(user, old_ref)
+    if commit:
+        await _cleanup(user, old_ref)
     return recovery
 
 

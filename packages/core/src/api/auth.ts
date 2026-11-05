@@ -73,11 +73,10 @@ export async function challengeMfa(mfaToken: string, code: string): Promise<Auth
  * @returns 只在内存展示的验证器密钥和 URI
  */
 export async function setupMfa(enrollmentToken?: string): Promise<MfaSetupResponse> {
-  const res = await apiClient.post<MfaSetupResponse>(
-    '/auth/mfa/setup',
-    undefined,
-    enrollmentToken ? { headers: { Authorization: `Bearer ${enrollmentToken}` } } : undefined
-  )
+  const config = enrollmentToken
+    ? { headers: { Authorization: `Bearer ${enrollmentToken}` }, _mfaEnrollment: true }
+    : undefined
+  const res = await apiClient.post<MfaSetupResponse>('/auth/mfa/setup', undefined, config)
   return res.data
 }
 
@@ -91,11 +90,10 @@ export async function enableMfa(
   code: string,
   enrollmentToken?: string
 ): Promise<MfaEnableResponse> {
-  const res = await apiClient.post<MfaEnableResponse>(
-    '/auth/mfa/verify',
-    { code },
-    enrollmentToken ? { headers: { Authorization: `Bearer ${enrollmentToken}` } } : undefined
-  )
+  const config = enrollmentToken
+    ? { headers: { Authorization: `Bearer ${enrollmentToken}` }, _mfaEnrollment: true }
+    : undefined
+  const res = await apiClient.post<MfaEnableResponse>('/auth/mfa/verify', { code }, config)
   return res.data
 }
 

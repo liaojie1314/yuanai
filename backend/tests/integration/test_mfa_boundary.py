@@ -515,3 +515,109 @@ async def test_mfa_rate_guard_failure_is_audited_and_closed(
     )
     assert event is not None
     assert event.detail == {"reason": "MFA_GUARD_UNAVAILABLE"}
+
+
+@pytest.mark.parametrize("failure", ["session_write", "session_audit"])
+async def test_enrollment_session_failure_preserves_safe_retry(
+    client: AsyncClient,
+    db: AsyncSession,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    """最终会话准备失败不能提交尚未交付恢复码的绑定。"""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.models.tool_runtime import SecretRecord
+    from app.services.governance import audit_service
+
+    test_user.role = "operator"
+    await db.commit()
+    login = await client.post(
+        "/api/v1/auth/login", json={"email": test_user.email, "password": "Test1234!"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['mfaToken']}"}
+    setup = await client.post("/api/v1/auth/mfa/setup", headers=headers)
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    now = time.time()
+    monkeypatch.setattr(mfa_service.time, "time", lambda: now)
+    original_ref = test_user.mfa_secret_ref
+    original_setex = auth_service.redis_client.setex.side_effect
+    original_audit = audit_service.record
+    did_fail = False
+
+    async def audit(db_session: AsyncSession, **kwargs: object) -> None:
+        nonlocal did_fail
+        if kwargs.get("action") == "auth.login.mfa" and not did_fail:
+            did_fail = True
+            raise SQLAlchemyError("audit unavailable")
+        await original_audit(db_session, **kwargs)
+
+    if failure == "session_write":
+        auth_service.redis_client.setex.side_effect = ConnectionError("session unavailable")
+    else:
+        monkeypatch.setattr(audit_service, "record", audit)
+    failed = await client.post(
+        "/api/v1/auth/mfa/verify", headers=headers, json={"code": pyotp.TOTP(secret).at(now)}
+    )
+    assert failed.status_code == 503, failed.text
+    assert "auth" not in failed.json() and "recoveryCodes" not in failed.json()
+    await db.refresh(test_user)
+    assert test_user.mfa_enabled is False
+    assert test_user.mfa_secret_ref == original_ref
+    assert test_user.mfa_recovery_ref is None
+    refs = (
+        await db.scalars(select(SecretRecord).where(SecretRecord.owner_id == test_user.id))
+    ).all()
+    assert len(refs) == 1
+    for call in auth_service.redis_client.setex.call_args_list:
+        assert await auth_service.redis_client.get(call.args[0]) is None
+    auth_service.redis_client.setex.side_effect = original_setex
+    monkeypatch.setattr(audit_service, "record", original_audit)
+    retry = await client.post(
+        "/api/v1/auth/mfa/verify", headers=headers, json={"code": pyotp.TOTP(secret).at(now + 30)}
+    )
+    assert retry.status_code == 200, retry.text
+    assert len(retry.json()["recoveryCodes"]) == 10
+    assert retry.json()["auth"]["access_token"]
+
+
+@pytest.mark.parametrize(
+    "endpoint, action", [("setup", "auth.mfa.setup"), ("verify", "auth.mfa.enabled")]
+)
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_invalid_enrollment_credentials_have_durable_anonymous_audit(
+    client: AsyncClient,
+    db: AsyncSession,
+    test_user: User,
+    endpoint: str,
+    action: str,
+    malformed: bool,
+) -> None:
+    """过期或畸形绑定令牌的拒绝审计保留用途，且不采信未验证身份。"""
+    token = (
+        "invalid.jwt.token"
+        if malformed
+        else jwt.encode(
+            {"sub": str(test_user.id), "type": "mfa_enrollment", "exp": 1},
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+    )
+    response = await client.post(
+        f"/api/v1/auth/mfa/{endpoint}",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"code": "123456"},
+    )
+    assert response.status_code == 401
+    await db.rollback()
+    event = await db.scalar(
+        select(AuditEvent).where(AuditEvent.action == action, AuditEvent.outcome == "failure")
+    )
+    assert event is not None
+    assert event.actor_user_id is None
+    assert event.actor_role is None
+    assert event.tenant_id is None
+    assert event.detail == {"reason": "MFA_TOKEN_INVALID"}
+    assert token not in str(event.detail)

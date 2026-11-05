@@ -6,6 +6,7 @@ from typing import NoReturn
 
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -303,8 +304,6 @@ async def build_auth_response(
         )
     await ensure_personal_tenant(db, user)
     await ensure_platform_admin(db, user)
-    await db.commit()
-
     required = user.mfa_enabled or mfa_service.admin_role_required_mfa(user.role)
     expected = (
         mfa_binding(user.mfa_secret_ref) if user.mfa_enabled and user.mfa_secret_ref else None
@@ -340,25 +339,31 @@ async def build_auth_response(
             settings.refresh_token_expire_days * 86400,
             token,
         )
-    except RedisError:
+        await audit_service.record(
+            db,
+            action=audit_action,
+            actor=user,
+            tenant_id=user.tenant_id,
+            resource_type="user",
+            resource_id=str(user.id),
+            outcome="success",
+            detail={"method": audit_action.rsplit(".", 1)[-1]},
+        )
+        await db.commit()
+    except (RedisError, SQLAlchemyError):
+        # 尚未交付的绑定与成功审计必须一起回滚，再撤销预置的刷新会话。
+        await db.rollback()
+        await db.refresh(user)
+        try:
+            await redis_client.delete(_refresh_session_key(str(user.id), session_id))
+        except RedisError:
+            pass
         await _reject_auth(
             db,
             audit_action,
             AuthError("AUTH_SESSION_UNAVAILABLE", "登录服务暂不可用，请稍后重试", 503),
             user,
         )
-
-    await audit_service.record(
-        db,
-        action=audit_action,
-        actor=user,
-        tenant_id=user.tenant_id,
-        resource_type="user",
-        resource_id=str(user.id),
-        outcome="success",
-        detail={"method": audit_action.rsplit(".", 1)[-1]},
-    )
-    await db.commit()
 
     return AuthResponse(
         access_token=access_token,
@@ -367,13 +372,19 @@ async def build_auth_response(
     )
 
 
-async def resolve_mfa_user(token: str, db: AsyncSession, *, enrollment: bool = False) -> User:
+async def resolve_mfa_user(
+    token: str,
+    db: AsyncSession,
+    *,
+    enrollment: bool = False,
+    audit_action: str = "auth.mfa.challenge",
+) -> User:
     """验证短时凭据的用途、有效期、身份、账户状态与当前绑定。"""
     try:
         payload = decode_token(token)
         expiry = payload.get("exp")
         if (
-            payload.get("type") != ("mfa_enrollment" if enrollment else "mfa")
+            payload.get("type") not in ({"mfa_enrollment", "access"} if enrollment else {"mfa"})
             or not isinstance(expiry, (int, float))
             or isinstance(expiry, bool)
             or not math.isfinite(expiry)
@@ -383,20 +394,20 @@ async def resolve_mfa_user(token: str, db: AsyncSession, *, enrollment: bool = F
     except (ValueError, KeyError, TypeError):
         await _reject_auth(
             db,
-            "auth.mfa.challenge",
+            audit_action,
             AuthError("MFA_TOKEN_INVALID", "安全验证已过期或无效，请重新登录"),
         )
     user = await db.get(User, user_id)
     if user is None:
         await _reject_auth(
             db,
-            "auth.mfa.challenge",
+            audit_action,
             AuthError("MFA_TOKEN_INVALID", "安全验证已过期或无效，请重新登录"),
         )
     try:
-        validate_session(user, payload, require_mfa=False)
+        validate_session(user, payload, require_mfa=payload.get("type") == "access")
         if enrollment:
-            if user.mfa_enabled:
+            if payload.get("type") == "mfa_enrollment" and user.mfa_enabled:
                 raise AuthError("MFA_ALREADY_ENABLED", "两步验证已启用", 409)
         elif (
             not user.mfa_enabled
@@ -405,7 +416,7 @@ async def resolve_mfa_user(token: str, db: AsyncSession, *, enrollment: bool = F
         ):
             raise AuthError("MFA_TOKEN_INVALID", "安全验证已失效，请重新登录")
     except AuthError as error:
-        await _reject_auth(db, "auth.mfa.challenge", error, user)
+        await _reject_auth(db, audit_action, error, user)
     return user
 
 
@@ -425,12 +436,23 @@ async def complete_mfa_enrollment(
     user: User, code: str, db: AsyncSession
 ) -> tuple[list[str], AuthResponse]:
     """首次绑定完成后返回一次性恢复码和已证明的普通会话。"""
-    codes = await mfa_service.verify_and_enable(db, user, code)
-    response = await build_auth_response(
-        user, db, audit_action="auth.login.mfa", mfa_proof=mfa_binding(user.mfa_secret_ref or "")
-    )
+    old_ref = user.mfa_recovery_ref
+    codes = await mfa_service.verify_and_enable(db, user, code, commit=False)
+    prepared_ref = user.mfa_recovery_ref
+    try:
+        response = await build_auth_response(
+            user,
+            db,
+            audit_action="auth.login.mfa",
+            mfa_proof=mfa_binding(user.mfa_secret_ref or ""),
+        )
+    except AuthError as error:
+        if prepared_ref != user.mfa_recovery_ref:
+            await mfa_service._cleanup(user, prepared_ref)
+        await _reject_auth(db, "auth.mfa.enabled", error, user)
     if not isinstance(response, AuthResponse):
         raise AuthError("MFA_TOKEN_INVALID", "安全验证已失效，请重新登录")
+    await mfa_service._cleanup(user, old_ref)
     return codes, response
 
 
