@@ -838,6 +838,7 @@
     "disable": "关闭两步验证",
     "required": "管理员必须启用",
     "disableDescription": "输入验证器生成的全新、未使用验证码以关闭两步验证。",
-    "cancel": "取消"
+    "cancel": "取消",
+    "desktopRequired": "请在 Web 登录并完成两步验证。"
   }
 }

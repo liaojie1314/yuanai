@@ -838,6 +838,7 @@
     "disable": "Disable two-step verification",
     "required": "Required for administrators",
     "disableDescription": "Enter a new, unused authenticator code to disable two-step verification.",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "desktopRequired": "Sign in on the web to complete two-step verification."
   }
 }
