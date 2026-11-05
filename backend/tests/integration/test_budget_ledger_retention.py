@@ -194,7 +194,8 @@ async def test_ledger_migration_backfills_and_removes_cascade(
             await session.execute(
                 text(
                     "INSERT INTO "
-                    "agent_runs(id,user_id,model,input_tokens,output_tokens,reserved_tokens,estimated_cost_cny,reserved_cost_cny) "
+                    "agent_runs(id,user_id,model,input_tokens,output_tokens,"
+                    "reserved_tokens,estimated_cost_cny,reserved_cost_cny) "
                     "VALUES (:id,:user,'synthetic-model',100,0,0,:spent,:reserved)"
                 ),
                 {"id": ident, "user": user_id, "spent": spent, "reserved": reserved},
@@ -232,9 +233,78 @@ async def test_ledger_migration_backfills_and_removes_cascade(
             ("synthetic-model", None, Decimal("0.2"), True),
             ("synthetic-model", automation_id, Decimal("0.5"), False),
         ]
+        # 对追加迁移同时验证可回填记录和已无业务Run的历史记录。
+        assistant_id, orphan_run_id = uuid.uuid4(), uuid.uuid4()
+        await session.execute(text("ALTER TABLE agent_runs ADD COLUMN assistant_id uuid"))
+        await session.execute(
+            text("UPDATE agent_runs SET assistant_id=:assistant"), {"assistant": assistant_id}
+        )
+        await session.execute(
+            text(
+                "INSERT INTO agent_model_calls(id,run_id,user_id,model_key,tokens,"
+                "cost_cny,settled) "
+                "VALUES (:id,:run,:user,'synthetic-model',0,0,true)"
+            ),
+            {"id": uuid.uuid4(), "run": orphan_run_id, "user": user_id},
+        )
+        next_path = path.with_name("zb1c2d3e4f5a_snapshot_billing_assistant.py")
+        next_spec = importlib.util.spec_from_file_location("billing_assistant_migration", next_path)
+        assert next_spec is not None and next_spec.loader is not None
+        next_migration = importlib.util.module_from_spec(next_spec)
+        next_spec.loader.exec_module(next_migration)
+
+        def upgrade_assistant(sync_connection):
+            monkeypatch.setattr(
+                next_migration, "op", Operations(MigrationContext.configure(sync_connection))
+            )
+            next_migration.upgrade()
+
+        await connection.run_sync(upgrade_assistant)
+        assert (
+            await session.scalar(
+                text("SELECT assistant_id FROM agent_model_calls WHERE run_id=:run"),
+                {"run": run_id},
+            )
+            == assistant_id
+        )
+        assert (
+            await session.scalar(
+                text("SELECT assistant_id FROM agent_model_calls WHERE run_id=:run"),
+                {"run": orphan_run_id},
+            )
+            is None
+        )
         await session.execute(text("DELETE FROM users"))
         assert await session.scalar(text("SELECT count(*) FROM agent_runs")) == 0
         assert await session.scalar(text("SELECT sum(cost_cny) FROM agent_model_calls")) == Decimal(
             "0.7"
         )
         await session.rollback()
+
+
+async def test_deleted_assistant_keeps_billing_attribution(
+    db: AsyncSession, test_user: User
+) -> None:
+    """历史助理维度取账本快照，不能因业务助理删除变成无归属。"""
+    from sqlalchemy import select
+
+    from app.models.agent_run import AgentModelCall
+
+    run = await _persisted_run(db, test_user)
+    run.model_prices = {"input": 1.0, "output": 1.0}
+    assistant_id = run.assistant_id
+    await db.commit()
+    await budget_service.reserve_model_call(
+        db,
+        test_user,
+        run,
+        input_bound=100,
+        policy=None,
+        max_tokens=200000,
+        max_cost_cny=Decimal("1"),
+    )
+    await db.execute(delete(Assistant).where(Assistant.id == assistant_id))
+    await db.commit()
+    call = await db.scalar(select(AgentModelCall).where(AgentModelCall.run_id == run.id))
+    assert call is not None
+    assert getattr(call, "assistant_id", None) == assistant_id
