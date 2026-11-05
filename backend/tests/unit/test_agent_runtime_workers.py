@@ -421,28 +421,18 @@ async def test_worker_execution_uses_controlled_tool_registry(
 
     monkeypatch.setattr(agent_worker_module, "enqueue_extraction", fake_enqueue)
 
-    class _BudgetStub:
-        """预算桩：闸放行、限额不限，隔离治理路径。"""
-
-        @staticmethod
-        async def check_budget_gate(db, user, automation=None):
-            return None
-
-        @staticmethod
-        async def effective_budgets(db, user, automation=None):
-            return (None, None, 300.0)
-
-        @staticmethod
-        async def automation_for_run(db, run_id):
-            return None
-
-    monkeypatch.setattr(agent_worker_module, "budget_service", _BudgetStub)
-
     await execute_agent_run(
         QueueItem(tenant_id=tenant_id, run_id=run_id),
         SimpleNamespace(is_cancelled=lambda: False),
     )
 
+    from app.core.config import settings
+    from app.services.agent.coordinator import CoordinatorBudget
+
+    budget = captured["budget"]
+    assert isinstance(budget, CoordinatorBudget)
+    assert budget.max_tokens == settings.agent_default_max_tokens
+    assert budget.max_cost_cny is not None and budget.max_cost_cny > 0
     assert captured["registry"] is expected_registry
     assert captured["approval_id"] is None
     # 助理没有人格行时必须传空串，调用方据此不插入空 system 消息。

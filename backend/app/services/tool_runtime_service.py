@@ -871,7 +871,9 @@ class ToolRuntimeService:
         """按租户读取 MCP Server。"""
 
         server = await db.scalar(
-            select(McpServer).where(McpServer.id == server_id, McpServer.user_id == user_id)
+            select(McpServer)
+            .where(McpServer.id == server_id, McpServer.user_id == user_id)
+            .execution_options(populate_existing=True)
         )
         if server is None:
             raise ToolRuntimeError("MCP_SERVER_NOT_FOUND")
@@ -1069,16 +1071,6 @@ class ToolRuntimeService:
             risk_level=ToolRisk.read if read_only else ToolRisk.external_side_effect,
             execution_location="cloud",
         )
-        policy = await self.check_governance(
-            db=db,
-            user_id=user_id,
-            tenant_id=tenant_id,
-            tool_name=tool_name,
-            arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
-            execution_location="mcp_remote",
-            run_id=run_id,
-            spec=mcp_spec,
-        )
         connection = await self._mcp_connection(server, user_id=user_id, db=db)
         execution: ToolExecution | None = None
         if approval_id is not None:
@@ -1105,6 +1097,19 @@ class ToolRuntimeService:
                 raise ToolRuntimeError("MCP_EXECUTION_NOT_FOUND")
             if approval.status is not ApprovalStatus.approved:
                 raise ToolRuntimeError("MCP_APPROVAL_NOT_READY")
+            if run_id is not None and execution.run_id != run_id:
+                raise ToolRuntimeError("MCP_EXECUTION_RUN_MISMATCH")
+            policy = await self.check_governance(
+                db=db,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
+                execution_location="mcp_remote",
+                run_id=execution.run_id,
+                versions=execution.policy_version_ids,
+                spec=mcp_spec,
+            )
             try:
                 await ApprovalService().authorize_execution(
                     approval.id,
@@ -1120,6 +1125,16 @@ class ToolRuntimeService:
             execution.error_code = None
             execution.error_message = None
         else:
+            policy = await self.check_governance(
+                db=db,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
+                execution_location="mcp_remote",
+                run_id=run_id,
+                spec=mcp_spec,
+            )
             execution = ToolExecution(
                 user_id=user_id,
                 tenant_id=tenant_id,
@@ -1167,7 +1182,7 @@ class ToolRuntimeService:
             tool_name=tool_name,
             arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
             execution_location="mcp_remote",
-            run_id=run_id,
+            run_id=execution.run_id,
             versions=execution.policy_version_ids,
             spec=mcp_spec,
         )
@@ -1537,7 +1552,6 @@ class ToolRuntimeService:
 
         if execution.status not in {ToolExecutionStatus.queued, ToolExecutionStatus.waiting}:
             raise ToolRuntimeError("TOOL_EXECUTION_NOT_STARTABLE")
-        await db.commit()
         arguments = (
             decrypt_execution_arguments(execution.id, execution.arguments_encrypted)
             if execution.arguments_encrypted
