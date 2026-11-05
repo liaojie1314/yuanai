@@ -14,6 +14,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -65,7 +66,10 @@ class BreakGlassRequest(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True, index=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[BreakGlassStatus] = mapped_column(
-        String(16), nullable=False, default=BreakGlassStatus.pending, index=True
+        Enum(BreakGlassStatus, native_enum=False, length=16),
+        nullable=False,
+        default=BreakGlassStatus.pending,
+        index=True,
     )
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True

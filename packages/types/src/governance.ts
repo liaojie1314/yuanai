@@ -158,8 +158,90 @@ export interface BreakGlassRequest {
   reason: string
   fields: string[]
   durationMinutes: number
-  expiresAt: string
+  runId: string | null
+  expiresAt: string | null
   status: 'pending' | 'approved' | 'denied' | 'expired' | 'revoked'
+  approvedBy: string | null
+  decidedAt: string | null
+  mfaVerified: boolean
+  createdAt: string
+}
+
+/** 用户针对单个自有运行的主动诊断授权。 */
+export interface DiagnosticsGrant {
+  id: string
+  runId: string | null
+  fields: string[]
+  durationMinutes: number
+  expiresAt: string | null
+  status: BreakGlassRequest['status']
+  ticket: string
+}
+
+/** 运行诊断概要；正文保持结构和哈希，预算预留与消费分别展示。 */
+export interface DiagnosticRun {
+  id: string
+  status: string
+  model: string
+  requestedModel?: string
+  estimatedCostCny: number
+  errorCode?: string
+  errorMessageHash?: string
+  goalHash: string
+  goalStructure: string
+  modelRouteReason?: string
+  policyVersionIds?: Record<string, number>
+  reservedTokens: number
+  reservedCostCny: number
+  queuedAt?: string
+  startedAt?: string
+  finishedAt?: string
+}
+
+/** 步骤诊断；输入输出只有字段类型和哈希。 */
+export interface DiagnosticStep {
+  sequence: number
+  kind: string
+  status: string
+  errorCode?: string
+  errorMessageHash?: string
+  inputHash?: string
+  inputStructure: Record<string, string>
+  outputHash?: string
+  outputStructure: Record<string, string>
+  startedAt?: string
+  finishedAt?: string
+}
+
+/** 工具诊断；唯一可授权内容为已强制脱敏的参数预览。 */
+export interface DiagnosticTool {
+  id: string
+  toolName: string
+  status: string
+  argumentsHash: string
+  argumentsStructure: Record<string, string>
+  argumentsPreview?: Record<string, unknown>
+  errorCode?: string
+  errorMessageHash?: string
+  resultHash?: string
+  resultStructure: Record<string, string>
+  nodeId?: string
+  sideEffect: string
+}
+
+/** 后端完成授权检查与访问审计后返回的诊断包。 */
+export interface RunDiagnostic {
+  run: DiagnosticRun
+  timeline: Array<{ sequence: number; eventType: string; createdAt: string }>
+  steps: DiagnosticStep[]
+  tools: DiagnosticTool[]
+  contentExpiresAt?: string
+}
+
+/** 安全重试结果；runId 指新运行，原失败历史保留。 */
+export interface DiagnosticRetry {
+  runId: string
+  status: string
 }
 
 /** 用户自己的用量聚合。 */

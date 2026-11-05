@@ -5,12 +5,14 @@ import type {
   AdminUser,
   AuditLogPage,
   BreakGlassRequest,
+  DiagnosticRetry,
   DlqEntry,
   FeatureFlag,
   ModelConfig,
   ModelPriceInput,
   NodeItem,
   QueueStats,
+  RunDiagnostic,
   SafetyEvent,
   TenantItem,
   UsageCostRow,
@@ -238,7 +240,7 @@ export async function requestBreakGlass(body: {
 }
 
 /**
- * 批准 break-glass（须 security_admin + TOTP）
+ * 批准 break-glass（须批准权限 + 未重放 TOTP，不能自批）
  * @param totpCode 动态验证码
  */
 export async function approveBreakGlass(id: string, totpCode: string): Promise<BreakGlassRequest> {
@@ -251,12 +253,18 @@ export async function revokeBreakGlass(id: string): Promise<void> {
   await apiClient.post(`/admin/break-glass/${id}/revoke`)
 }
 
+/** 拒绝待审批的紧急诊断请求。 */
+export async function denyBreakGlass(id: string): Promise<BreakGlassRequest> {
+  const { data } = await apiClient.post<BreakGlassRequest>(`/admin/break-glass/${id}/deny`)
+  return data
+}
+
 /**
  * Run 诊断（默认脱敏；授权窗口内按 fields 放开）
  * @param runId 目标 Run
  */
-export async function getRunDiagnostic(runId: string): Promise<Record<string, unknown>> {
-  const { data } = await apiClient.get(`/admin/agent-runs/${runId}/diagnostic`)
+export async function getRunDiagnostic(runId: string): Promise<RunDiagnostic> {
+  const { data } = await apiClient.get<RunDiagnostic>(`/admin/agent-runs/${runId}/diagnostic`)
   return data
 }
 
@@ -264,6 +272,9 @@ export async function getRunDiagnostic(runId: string): Promise<Record<string, un
  * 重试失败 Run 的幂等步骤
  * @param sequence 步骤序号
  */
-export async function retryRunStep(runId: string, sequence: number): Promise<void> {
-  await apiClient.post(`/admin/agent-runs/${runId}/steps/${sequence}/retry`)
+export async function retryRunStep(runId: string, sequence: number): Promise<DiagnosticRetry> {
+  const { data } = await apiClient.post<DiagnosticRetry>(
+    `/admin/agent-runs/${runId}/steps/${sequence}/retry`
+  )
+  return data
 }

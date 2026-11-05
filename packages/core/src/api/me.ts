@@ -1,8 +1,31 @@
 /** 用户控制中心 API client：权限总览、预算、数据权利与设备。 */
 
-import type { DataJob, DataRetention, MePermissions, MeUsage, UserBudget } from '@yuanai/types'
+import type {
+  DataJob,
+  DataRetention,
+  DiagnosticsGrant,
+  MePermissions,
+  MeUsage,
+  UserBudget,
+} from '@yuanai/types'
 
 import { apiClient } from './client'
+
+/** 为一个自有运行主动授权限定字段和时限的诊断访问。 */
+export async function grantMyDiagnostics(body: {
+  runId: string
+  fields: string[]
+  durationMinutes: number
+}): Promise<DiagnosticsGrant> {
+  const { data } = await apiClient.post<DiagnosticsGrant>('/me/diagnostics/grant', body)
+  return data
+}
+
+/** 用户即时撤销自己的诊断授权。 */
+export async function revokeMyDiagnostics(id: string): Promise<DiagnosticsGrant> {
+  const { data } = await apiClient.post<DiagnosticsGrant>(`/me/diagnostics/${id}/revoke`)
+  return data
+}
 
 /** 权限总览（工具/连接/设备/自动化 + 最近使用）。 */
 export async function getMyPermissions(): Promise<MePermissions> {

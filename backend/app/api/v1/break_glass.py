@@ -15,7 +15,7 @@ from pydantic.alias_generators import to_camel
 
 from app.api.deps import DB, CurrentUser, require_permission
 from app.models.break_glass import BreakGlassRequest
-from app.services.governance import break_glass_service
+from app.services.governance import audit_service, break_glass_service
 from app.services.governance.break_glass_service import BreakGlassError
 from app.services.governance.mfa_service import MfaError
 
@@ -134,8 +134,7 @@ async def create_break_glass_request(
         )
     except (BreakGlassError, MfaError) as error:
         raise _map_service_error(error) from error
-    await db.commit()
-    await db.refresh(row)
+    await break_glass_service.commit_and_notify(db, row)
     return _response(row)
 
 
@@ -152,7 +151,7 @@ async def approve_break_glass_request(
 ) -> BreakGlassRequestResponse:
     """安全管理员携带 TOTP 码批准请求，开启限时窗口。"""
 
-    row = await db.get(BreakGlassRequest, request_id)
+    row = await break_glass_service.get_request(db, request_id)
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -161,10 +160,18 @@ async def approve_break_glass_request(
     try:
         await break_glass_service.approve(db, row, current_user, req.totp_code)
     except (BreakGlassError, MfaError) as error:
+        await audit_service.record_outside_transaction(
+            db,
+            action="break_glass.approve",
+            actor=current_user,
+            resource_type="break_glass_request",
+            resource_id=str(request_id),
+            outcome="denied",
+            detail={"code": error.code},
+        )
         await db.rollback()
         raise _map_service_error(error) from error
-    await db.commit()
-    await db.refresh(row)
+    await break_glass_service.commit_and_notify(db, row)
     return _response(row)
 
 
@@ -180,7 +187,7 @@ async def revoke_break_glass_request(
 ) -> BreakGlassRequestResponse:
     """撤销待审批或生效中的窗口，立即收回诊断授权。"""
 
-    row = await db.get(BreakGlassRequest, request_id)
+    row = await break_glass_service.get_request(db, request_id)
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -189,8 +196,50 @@ async def revoke_break_glass_request(
     try:
         await break_glass_service.revoke(db, row, current_user)
     except BreakGlassError as error:
-        await db.rollback()
+        await audit_service.record(
+            db,
+            action="break_glass.revoke",
+            actor=current_user,
+            resource_type="break_glass_request",
+            resource_id=str(request_id),
+            outcome="denied",
+            detail={"code": error.code},
+        )
+        await break_glass_service.commit_and_notify(db)
         raise _map_service_error(error) from error
-    await db.commit()
-    await db.refresh(row)
+    await break_glass_service.commit_and_notify(db, row)
+    return _response(row)
+
+
+@router.post(
+    "/{request_id}/deny",
+    response_model=BreakGlassRequestResponse,
+    dependencies=[Depends(require_permission("admin.break_glass:approve"))],
+)
+async def deny_break_glass_request(
+    request_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DB,
+) -> BreakGlassRequestResponse:
+    """拒绝待审批诊断授权并通知目标用户。"""
+    row = await break_glass_service.get_request(db, request_id)
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail={"code": "BREAK_GLASS_NOT_FOUND", "message": "请求不存在"}
+        )
+    try:
+        await break_glass_service.deny(db, row, current_user)
+    except BreakGlassError as error:
+        await audit_service.record(
+            db,
+            action="break_glass.deny",
+            actor=current_user,
+            resource_type="break_glass_request",
+            resource_id=str(request_id),
+            outcome="denied",
+            detail={"code": error.code},
+        )
+        await break_glass_service.commit_and_notify(db)
+        raise _map_service_error(error) from error
+    await break_glass_service.commit_and_notify(db, row)
     return _response(row)

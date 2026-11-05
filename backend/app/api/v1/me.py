@@ -9,14 +9,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
-from sqlalchemy import select
 
 from app.api.deps import DB, CurrentUser
-from app.models.agent_run import AgentRun
-from app.services.governance import break_glass_service
+from app.services.governance import audit_service, break_glass_service
 from app.services.governance.break_glass_service import BreakGlassError
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -52,14 +50,6 @@ async def grant_diagnostics(
 ) -> DiagnosticsGrantResponse:
     """为自己的 Run 授予限时诊断窗口；只能授权本人的 Run。"""
 
-    run = await db.scalar(
-        select(AgentRun).where(AgentRun.id == req.run_id, AgentRun.user_id == current_user.id)
-    )
-    if run is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "AGENT_RUN_NOT_FOUND", "message": "Run 不存在"},
-        )
     try:
         grant = await break_glass_service.user_grant(
             db,
@@ -69,12 +59,21 @@ async def grant_diagnostics(
             duration_minutes=req.duration_minutes,
         )
     except BreakGlassError as error:
+        await audit_service.record(
+            db,
+            action="diagnostics.grant",
+            actor=current_user,
+            resource_type="agent_run",
+            resource_id=str(req.run_id),
+            outcome="denied",
+            detail={"code": error.code},
+        )
+        await break_glass_service.commit_and_notify(db)
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=404 if error.code == "AGENT_RUN_NOT_FOUND" else 422,
             detail={"code": error.code, "message": str(error)},
         ) from error
-    await db.commit()
-    await db.refresh(grant)
+    await break_glass_service.commit_and_notify(db, grant)
     return DiagnosticsGrantResponse(
         id=grant.id,
         run_id=grant.run_id,
@@ -82,6 +81,46 @@ async def grant_diagnostics(
         duration_minutes=grant.duration_minutes,
         expires_at=grant.expires_at,
         # status 列为 String(16)，回读可能是原始字符串；StrEnum 的 str() 即其值
+        status=str(grant.status),
+        ticket=grant.ticket,
+    )
+
+
+@router.post("/diagnostics/{grant_id}/revoke", response_model=DiagnosticsGrantResponse)
+async def revoke_diagnostics(
+    grant_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DB,
+) -> DiagnosticsGrantResponse:
+    """用户随时撤销自己的诊断授权，不暴露他人的授权标识。"""
+    grant = await break_glass_service.get_owned_request(db, grant_id, current_user)
+    if grant is None:
+        raise HTTPException(
+            status_code=404, detail={"code": "BREAK_GLASS_NOT_FOUND", "message": "授权不存在"}
+        )
+    try:
+        await break_glass_service.revoke(db, grant, current_user)
+    except BreakGlassError as error:
+        await audit_service.record(
+            db,
+            action="break_glass.revoke",
+            actor=current_user,
+            resource_type="break_glass_request",
+            resource_id=str(grant_id),
+            outcome="denied",
+            detail={"code": error.code},
+        )
+        await break_glass_service.commit_and_notify(db)
+        raise HTTPException(
+            status_code=409, detail={"code": error.code, "message": str(error)}
+        ) from error
+    await break_glass_service.commit_and_notify(db, grant)
+    return DiagnosticsGrantResponse(
+        id=grant.id,
+        run_id=grant.run_id,
+        fields=grant.fields,
+        duration_minutes=grant.duration_minutes,
+        expires_at=grant.expires_at,
         status=str(grant.status),
         ticket=grant.ticket,
     )

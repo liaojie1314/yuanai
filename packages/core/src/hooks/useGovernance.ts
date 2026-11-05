@@ -1,10 +1,61 @@
 /** 治理与运营后台 TanStack Query hooks。 */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
+import type { DiagnosticRetry, DiagnosticsGrant, RunDiagnostic } from '@yuanai/types'
 
 import { useAuthStore } from '../stores/auth.store'
 import * as adminApi from '../api/admin'
 import * as meApi from '../api/me'
+
+/** 读取当前允许的诊断快照；离开页面立即释放可能含授权内容的缓存。 */
+export function useRunDiagnostic(runId: string | null): UseQueryResult<RunDiagnostic, Error> {
+  const accessToken = useAuthStore((s) => s.accessToken)
+  return useQuery({
+    queryKey: ['admin', 'diagnostic', runId],
+    queryFn: () => adminApi.getRunDiagnostic(runId ?? ''),
+    enabled: Boolean(accessToken && runId),
+    staleTime: 0,
+    gcTime: 0,
+  })
+}
+
+/** 安全重试后刷新原诊断与运行列表；结果指向新运行。 */
+export function useRetryRunStep(runId: string): UseMutationResult<DiagnosticRetry, Error, number> {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (sequence: number) => adminApi.retryRunStep(runId, sequence),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['admin'] })
+    },
+  })
+}
+
+/** 用户主动授权后刷新诊断缓存。 */
+export function useGrantMyDiagnostics(): UseMutationResult<
+  DiagnosticsGrant,
+  Error,
+  Parameters<typeof meApi.grantMyDiagnostics>[0]
+> {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: meApi.grantMyDiagnostics,
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['admin', 'diagnostic'] })
+    },
+  })
+}
+
+/** 撤销授权时移除缓存中的内容，下一次读取重新校验。 */
+export function useRevokeMyDiagnostics(): UseMutationResult<DiagnosticsGrant, Error, string> {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: meApi.revokeMyDiagnostics,
+    onSuccess: () => {
+      client.removeQueries({ queryKey: ['admin', 'diagnostic'] })
+    },
+  })
+}
 
 /**
  * 读取运营一屏聚合

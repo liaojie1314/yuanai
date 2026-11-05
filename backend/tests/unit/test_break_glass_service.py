@@ -102,6 +102,31 @@ async def _request(
     )
 
 
+async def _owned_run(db: AsyncSession, user: User) -> uuid.UUID:
+    """创建真实自有运行，授权服务不接受凭空生成的标识。"""
+    from app.models.agent_run import AgentRun
+    from app.models.assistant import Assistant
+
+    assistant = Assistant(
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        name="diagnostics",
+        default_model="deepseek-v4-flash",
+    )
+    db.add(assistant)
+    await db.flush()
+    run = AgentRun(
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        assistant_id=assistant.id,
+        model="deepseek-v4-flash",
+        goal="诊断测试",
+    )
+    db.add(run)
+    await db.flush()
+    return run.id
+
+
 async def test_request_creates_pending_with_audit(
     db: AsyncSession, test_user: User, operator_user: User
 ) -> None:
@@ -136,15 +161,15 @@ async def test_request_rejects_unknown_field(
         await _request(db, test_user, operator_user, fields=["content"])
 
 
-async def test_approve_rejects_non_security_admin(
+async def test_approve_rejects_operator(
     db: AsyncSession, test_user: User, operator_user: User, admin_user: User
 ) -> None:
-    """platform_admin 有权限点但不是 security_admin，服务层仍拒绝。"""
+    """运营角色没有批准权限，服务调用也不能绕过权限点。"""
 
     req = await _request(db, test_user, operator_user)
     await db.commit()
     with pytest.raises(break_glass_service.BreakGlassError) as exc:
-        await break_glass_service.approve(db, req, admin_user, "000000")
+        await break_glass_service.approve(db, req, operator_user, "000000")
     assert exc.value.code == "BREAK_GLASS_FORBIDDEN"
     assert req.status is BreakGlassStatus.pending
     assert req.approved_by is None
@@ -186,7 +211,7 @@ async def test_approve_success_opens_window(
     monkeypatch.setattr(break_glass_service, "send_to_user", fake_push)
     code = pyotp.TOTP(secret).at(datetime.now(UTC) + timedelta(seconds=30))
     await break_glass_service.approve(db, req, security_admin_user, code)
-    await db.commit()
+    await break_glass_service.commit_and_notify(db, req)
     assert req.status is BreakGlassStatus.approved
     assert req.approved_by == security_admin_user.id
     assert req.decided_at is not None
@@ -257,7 +282,7 @@ async def test_active_window_marks_expired(
 async def test_user_grant_scoped_to_single_run(db: AsyncSession, test_user: User) -> None:
     """用户主动授权直接生效、绑定单一 Run，且不等价于 break-glass 窗口。"""
 
-    run_id = uuid.uuid4()
+    run_id = await _owned_run(db, test_user)
     grant = await break_glass_service.user_grant(
         db, test_user, run_id=run_id, fields=["arguments"], duration_minutes=15
     )
@@ -285,7 +310,7 @@ async def test_user_grant_scoped_to_single_run(db: AsyncSession, test_user: User
 async def test_user_grant_expires(db: AsyncSession, test_user: User) -> None:
     """过期的用户授权被顺手置为 expired，对诊断端点立即收回。"""
 
-    run_id = uuid.uuid4()
+    run_id = await _owned_run(db, test_user)
     grant = await break_glass_service.user_grant(
         db, test_user, run_id=run_id, fields=["arguments"], duration_minutes=15
     )
@@ -313,7 +338,9 @@ async def test_approve_rejects_recovery_code_without_consuming_it(
     security_admin_user.mfa_secret_ref = None
     await db.commit()
     secret, _ = await mfa_service.begin_enrollment(db, security_admin_user)
-    recovery = await mfa_service.verify_and_enable(db, security_admin_user, pyotp.TOTP(secret).now())
+    recovery = await mfa_service.verify_and_enable(
+        db, security_admin_user, pyotp.TOTP(secret).now()
+    )
     req = await _request(db, test_user, operator_user)
     await db.commit()
     with pytest.raises(MfaError) as rejected:
