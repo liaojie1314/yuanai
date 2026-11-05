@@ -128,6 +128,32 @@ def _rollout_bucket(key: str, user_id: uuid.UUID) -> int:
     return int(digest, 16) % 100
 
 
+def _is_kill_switch(key: str) -> bool:
+    """识别必须保守判定的执行暂停或禁用开关。"""
+    return key == AGENT_PAUSED_KEY or key.endswith((".disabled", ".agent_paused"))
+
+
+def _validate_version_target(key: str, versions: list[str] | None) -> None:
+    """只允许有可信节点版本来源的紧急开关使用版本条件。"""
+    if not versions or not _is_kill_switch(key):
+        return
+    if key.startswith(NODE_DISABLED_PREFIX) and key.endswith(".disabled"):
+        return
+    if key.startswith(TOOL_DISABLED_PREFIX) and key.endswith(".disabled"):
+        from app.tools.builtin import build_phase6_registry
+        from app.tools.contracts import ToolRegistrationError
+
+        try:
+            spec = build_phase6_registry().get_spec(
+                key[len(TOOL_DISABLED_PREFIX) : -len(".disabled")]
+            )
+        except ToolRegistrationError as error:
+            raise ValueError("FLAG_CLIENT_VERSION_UNSUPPORTED") from error
+        if spec.execution_location == "desktop":
+            return
+    raise ValueError("FLAG_CLIENT_VERSION_UNSUPPORTED")
+
+
 def _evaluate(flag: FeatureFlag, user: User | None, client_version: str | None) -> bool:
     """按作用域层级评估单个 flag；所有条件必须同时通过。"""
 
@@ -143,7 +169,10 @@ def _evaluate(flag: FeatureFlag, user: User | None, client_version: str | None) 
         return False
     specs = _json_list(flag.client_versions)
     if specs:
-        if client_version is None or not any(match_semver(spec, client_version) for spec in specs):
+        if client_version is None or _parse_semver(client_version) is None:
+            if not _is_kill_switch(flag.key):
+                return False
+        elif not any(match_semver(spec, client_version) for spec in specs):
             return False
     if flag.rollout_percent is not None:
         if user is None or _rollout_bucket(flag.key, user.id) >= flag.rollout_percent:
@@ -223,22 +252,32 @@ async def enabled(
     cache_key = _cache_key(key, user, client_version)
     entry = _cache.get(cache_key)
     now = time.monotonic()
-    sensitive = key == AGENT_PAUSED_KEY or key.endswith((".disabled", ".agent_paused"))
+    sensitive = _is_kill_switch(key)
     if not sensitive and not db.info.get("flags_changed") and entry is not None and entry[1] > now:
         return entry[0]
+    query_version = _seen_version
     flag = await db.scalar(
         select(FeatureFlag).where(FeatureFlag.key == key).execution_options(populate_existing=True)
     )
     result = _evaluate(flag, user, client_version) if flag is not None else False
-    if not sensitive and not db.info.get("flags_changed"):
+    if not sensitive:
+        await _refresh_cache_version()
+    if (
+        not sensitive
+        and not db.info.get("flags_changed")
+        and query_version is not None
+        and query_version == _seen_version
+    ):
         _cache[cache_key] = (result, now + CACHE_TTL_SECONDS)
     return result
 
 
-async def is_tool_disabled(db: AsyncSession, tool_name: str, user: User | None) -> bool:
+async def is_tool_disabled(
+    db: AsyncSession, tool_name: str, user: User | None, client_version: str | None = None
+) -> bool:
     """判断工具是否被 kill switch 熔断（key=`tool.<name>.disabled`）。"""
 
-    return await enabled(db, f"{TOOL_DISABLED_PREFIX}{tool_name}.disabled", user)
+    return await enabled(db, f"{TOOL_DISABLED_PREFIX}{tool_name}.disabled", user, client_version)
 
 
 async def upsert_flag(
@@ -259,6 +298,12 @@ async def upsert_flag(
     """
 
     flag = await db.scalar(select(FeatureFlag).where(FeatureFlag.key == key))
+    _validate_version_target(
+        key,
+        client_versions
+        if client_versions is not None
+        else (flag.client_versions if flag else None),
+    )
     if flag is None:
         flag = FeatureFlag(key=key, enabled=False)
         db.add(flag)

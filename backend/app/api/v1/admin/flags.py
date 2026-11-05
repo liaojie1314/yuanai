@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from sqlalchemy import select
@@ -72,35 +72,44 @@ async def list_flags(db: DB) -> FlagListResponse:
     "/{key}", status_code=204, dependencies=[Depends(require_permission("admin.flags:write"))]
 )
 async def put_flag(
-    key: str, req: FlagPatchRequest, db: DB, actor: User = Depends(require_permission("admin.flags:write"))
+    key: str,
+    req: FlagPatchRequest,
+    db: DB,
+    actor: User = Depends(require_permission("admin.flags:write")),
 ) -> None:
     """更新 flag（kill switch 写路径）；变更进审计并即时失效各进程缓存。"""
 
     existing = await db.get(FeatureFlag, key)
     created = existing is None
-    await flag_service.upsert_flag(
-        db,
-        key,
-        description=req.description
-        if req.description is not None
-        else (existing.description if existing else ""),
-        enabled=req.enabled
-        if req.enabled is not None
-        else (existing.enabled if existing else False),
-        rollout_percent=req.rollout_percent
-        if req.rollout_percent is not None
-        else (existing.rollout_percent if existing else None),
-        tenant_ids=req.tenant_ids
-        if req.tenant_ids is not None
-        else (existing.tenant_ids if existing else None),
-        user_ids=req.user_ids
-        if req.user_ids is not None
-        else (existing.user_ids if existing else None),
-        client_versions=req.client_versions
-        if req.client_versions is not None
-        else (existing.client_versions if existing else None),
-        updated_by=str(actor.id),
-    )
+    try:
+        await flag_service.upsert_flag(
+            db,
+            key,
+            description=req.description
+            if req.description is not None
+            else (existing.description if existing else ""),
+            enabled=req.enabled
+            if req.enabled is not None
+            else (existing.enabled if existing else False),
+            rollout_percent=req.rollout_percent
+            if req.rollout_percent is not None
+            else (existing.rollout_percent if existing else None),
+            tenant_ids=req.tenant_ids
+            if req.tenant_ids is not None
+            else (existing.tenant_ids if existing else None),
+            user_ids=req.user_ids
+            if req.user_ids is not None
+            else (existing.user_ids if existing else None),
+            client_versions=req.client_versions
+            if req.client_versions is not None
+            else (existing.client_versions if existing else None),
+            updated_by=str(actor.id),
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": str(error), "message": "此开关没有可信的客户端版本来源"},
+        ) from error
     if key.startswith(("tool.", "model.", "node.")) or key == "agent.paused":
         GOV_KILL_SWITCH_ACTIONS_TOTAL.inc(target=key.split(".", 1)[0])
     await audit_service.record(

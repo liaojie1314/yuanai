@@ -1396,13 +1396,26 @@ class ToolRuntimeService:
         user = await db.get(User, user_id)
         if user is None or user.tenant_id != tenant_id:
             raise ToolRuntimeError("TOOL_TENANT_MISMATCH")
+        client_version: str | None = None
+        if node_id is not None:
+            node = await db.scalar(
+                select(ExecutionNode)
+                .where(
+                    ExecutionNode.id == node_id,
+                    ExecutionNode.user_id == user_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+            if node is None:
+                raise ToolRuntimeError("EXECUTION_NODE_NOT_FOUND")
+            client_version = node.app_version
         code: str | None = None
         if await flag_service.agent_paused(db, user):
             code = "AGENT_PAUSED"
-        elif await flag_service.is_tool_disabled(db, tool_name, user):
+        elif await flag_service.is_tool_disabled(db, tool_name, user, client_version):
             code = "TOOL_KILLED"
         elif node_id is not None and await flag_service.enabled(
-            db, f"node.{node_id}.disabled", user
+            db, f"node.{node_id}.disabled", user, client_version
         ):
             code = "NODE_KILLED"
         if code is not None:

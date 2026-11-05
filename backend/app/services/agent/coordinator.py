@@ -77,7 +77,6 @@ from app.services.governance import (
     model_registry_service,
 )
 from app.services.governance import policy_service as governance_policy
-from app.services.governance.flag_service import is_tool_disabled
 from app.services.knowledge_service import search_accessible_knowledge
 from app.services.memory_retrieval import (
     search_active_memories,
@@ -684,21 +683,6 @@ class AgentCoordinator:
                     return self._failure(
                         run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽"
                     )
-                # kill switch：工具被熔断时本 Step 直接失败，不创建执行记录（与预算检查同点）
-                if db is not None:
-                    user = await db.get(User, run.user_id)
-                    if await is_tool_disabled(db, call.name, user):
-                        await flag_service.record_denial(
-                            db,
-                            kind="kill_switch",
-                            user=user,
-                            subject_type="tool",
-                            subject_id=call.name,
-                            code="TOOL_KILLED",
-                        )
-                        return self._failure(
-                            run, AgentErrorCode.TOOL_KILLED, f"工具 {call.name} 已被熔断"
-                        )
                 try:
                     spec = self._tool_registry.get_spec(call.name)
                 except ToolRegistrationError as error:
@@ -754,7 +738,14 @@ class AgentCoordinator:
                                 policy_version_id=self._pinned_policy_version(),
                             )
                     except ToolRuntimeError as error:
-                        return self._failure(run, AgentErrorCode.TOOL_FAILED, str(error), error)
+                        return self._failure(
+                            run,
+                            AgentErrorCode.TOOL_KILLED
+                            if str(error) == "TOOL_KILLED"
+                            else AgentErrorCode.TOOL_FAILED,
+                            str(error),
+                            error,
+                        )
                 with self._tracer.start_as_current_span(
                     SPAN_POLICY_EVALUATE, attributes={"tool": call.name}
                 ):
@@ -857,7 +848,14 @@ class AgentCoordinator:
                         try:
                             await self._tool_runtime.start_execution(execution, db=db)
                         except ToolRuntimeError as error:
-                            return self._failure(run, AgentErrorCode.TOOL_FAILED, str(error), error)
+                            return self._failure(
+                                run,
+                                AgentErrorCode.TOOL_KILLED
+                                if str(error) == "TOOL_KILLED"
+                                else AgentErrorCode.TOOL_FAILED,
+                                str(error),
+                                error,
+                            )
                 await self._emit(
                     run,
                     "step_started",
