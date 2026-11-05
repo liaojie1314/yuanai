@@ -72,7 +72,7 @@ _TRUNCATE_SQL = text(
     "knowledge_sources, knowledge_base_members, knowledge_bases, ingestion_jobs, "
     "skill_evaluations, skill_installations, skill_versions, skills, "
     "automation_runs, automation_triggers, automations, webhook_endpoints, "
-    "agent_events, agent_steps, approval_requests, agent_runs, assistants, "
+    "agent_model_calls, agent_events, agent_steps, approval_requests, agent_runs, assistants, "
     "feature_flags, safety_events, audit_events, model_configs, model_prices, "
     "user_budgets, policy_versions, "
     "break_glass_requests, tenants, users "

@@ -220,13 +220,16 @@ class AgentModelCall(Base):
     """每次模型调用的预留与供应商结算，窗口归属按调用时间固定。"""
 
     __tablename__ = "agent_model_calls"
+    __table_args__ = (
+        Index("ix_agent_model_calls_model_created", "model_key", "created_at"),
+        Index("ix_agent_model_calls_automation_created", "automation_id", "created_at"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
+    # 计费关联标识不设业务外键，删除账户/助理/Run/自动化不能释放已用额度。
+    run_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    model_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    automation_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     cost_cny: Mapped[Decimal] = mapped_column(Numeric(18, 9), nullable=False)
     settled: Mapped[bool] = mapped_column(nullable=False, default=False)

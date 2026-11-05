@@ -159,9 +159,9 @@ async def automation_for_run(db: AsyncSession, run_id: uuid.UUID) -> Automation 
 async def _automation_spend(db: AsyncSession, automation_id: uuid.UUID, start: datetime) -> Decimal:
     """自动化预算也按调用时间归集，恢复后的新窗口不沿用创建时间。"""
     calls = await db.scalar(
-        select(func.coalesce(func.sum(AgentModelCall.cost_cny), 0))
-        .join(AutomationRun, AutomationRun.agent_run_id == AgentModelCall.run_id)
-        .where(AutomationRun.automation_id == automation_id, AgentModelCall.created_at >= start)
+        select(func.coalesce(func.sum(AgentModelCall.cost_cny), 0)).where(
+            AgentModelCall.automation_id == automation_id, AgentModelCall.created_at >= start
+        )
     )
     legacy = await db.scalar(
         select(func.coalesce(func.sum(AgentRun.estimated_cost_cny + AgentRun.reserved_cost_cny), 0))
@@ -356,9 +356,10 @@ async def reserve_model_call(
         model_key = int(hashlib.sha1(f"model-budget:{run.model}".encode()).hexdigest()[:12], 16)
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": model_key})
         model_used = await db.scalar(
-            select(func.coalesce(func.sum(AgentModelCall.tokens), 0))
-            .join(AgentRun, AgentRun.id == AgentModelCall.run_id)
-            .where(AgentRun.model == run.model, AgentModelCall.created_at >= default_day_start())
+            select(func.coalesce(func.sum(AgentModelCall.tokens), 0)).where(
+                AgentModelCall.model_key == run.model,
+                AgentModelCall.created_at >= default_day_start(),
+            )
         )
         tokens = min(tokens or 0, model_config.daily_token_limit - int(model_used or 0))
     prices = run.model_prices
@@ -385,6 +386,8 @@ async def reserve_model_call(
             AgentModelCall(
                 run_id=run.id,
                 user_id=user.id,
+                model_key=run.model,
+                automation_id=automation.id if automation else None,
                 tokens=(run.input_tokens or 0) + (run.output_tokens or 0),
                 cost_cny=run.estimated_cost_cny or Decimal("0"),
                 settled=True,
@@ -398,6 +401,8 @@ async def reserve_model_call(
         AgentModelCall(
             run_id=run.id,
             user_id=user.id,
+            model_key=run.model,
+            automation_id=automation.id if automation else None,
             tokens=run.reserved_tokens,
             cost_cny=run.reserved_cost_cny,
             settled=False,
