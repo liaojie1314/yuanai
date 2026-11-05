@@ -9,11 +9,14 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.util.concurrency import await_only
 
 from app.models.audit import AuditEvent, AuditOutcome
 from app.models.user import User
@@ -90,6 +93,7 @@ async def record(
         tenant_id if tenant_id is not None else (actor.tenant_id if actor else None)
     )
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CHAIN_LOCK_KEY})
+    db.info["audit_chain_held"] = True
     # 走 execute 而非 scalar：不给其他服务的 scalar 断言（如审批行锁测试）添噪音
     last_result = await db.execute(text("SELECT hash FROM audit_events ORDER BY id DESC LIMIT 1"))
     last = last_result.scalar()
@@ -154,3 +158,51 @@ async def verify_chain(db: AsyncSession, limit: int | None = None) -> bool:
             return False
         prev_hash = row.hash
     return True
+
+
+async def record_outside_transaction(
+    db: AsyncSession,
+    *,
+    action: str,
+    actor: User | None,
+    resource_type: str,
+    resource_id: str,
+    outcome: str,
+    detail: dict[str, object],
+) -> None:
+    """独立写拒绝审计；外层持链锁时在其提交/回滚释放锁后追加。"""
+    actor_id = actor.id if actor else None
+    actor_role = actor.role if actor else None
+    tenant_id = actor.tenant_id if actor else None
+    bind = db.bind
+
+    async def write() -> None:
+        async with async_sessionmaker(bind, expire_on_commit=False)() as evidence:
+            await record(
+                evidence,
+                action=action,
+                actor_user_id=actor_id,
+                actor_role=actor_role,
+                tenant_id=tenant_id,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                outcome=outcome,
+                detail=detail,
+            )
+            await evidence.commit()
+
+    if db.info.get("audit_chain_held"):
+        db.info.setdefault("deferred_audits", []).append(write)
+    else:
+        await write()
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _flush_deferred_audits(session: Session, transaction: SessionTransaction) -> None:
+    """根事务结束释放咨询锁后，将延后的拒绝审计写入独立事务。"""
+    if transaction.parent is not None:
+        return
+    session.info.pop("audit_chain_held", None)
+    pending: list[Callable[[], Awaitable[None]]] = session.info.pop("deferred_audits", [])
+    for write in pending:
+        await_only(write())

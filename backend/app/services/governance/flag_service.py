@@ -176,7 +176,7 @@ async def _redis_get_version() -> str | None:
 async def _refresh_cache_version() -> None:
     """比对 Redis 版本键：版本变化（含他进程 INCR）即清空本地缓存。
 
-    Redis 不可用时保持现状——缓存退化为纯 TTL 语义，不影响可用性。
+    Redis 不可用时清空缓存，下次评估重新读取数据库。
     """
 
     global _seen_version
@@ -277,7 +277,8 @@ async def upsert_flag(
     if updated_by is not None:
         flag.updated_by = updated_by
     await db.flush()
-    db.info["flags_changed"] = True
+    transaction = db.sync_session.get_nested_transaction() or db.sync_session.get_transaction()
+    db.info.setdefault("flags_changed", set()).add(transaction)
     _cache.clear()
     return flag
 
@@ -312,6 +313,8 @@ async def record_safety_event(
 @event.listens_for(Session, "after_commit")
 def _flags_committed(session: Session) -> None:
     """提交成功后再广播缓存版本，避免新版本搭配旧数据库值。"""
+    if session.in_nested_transaction():
+        return
     if session.info.pop("flags_changed", False):
         await_only(_bump_version())
 
@@ -319,7 +322,12 @@ def _flags_committed(session: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _flags_rolled_back(session: Session) -> None:
     """回滚的开关更新不广播版本。"""
-    session.info.pop("flags_changed", None)
+    nested = session.get_nested_transaction()
+    if nested is None:
+        session.info.pop("flags_changed", None)
+    else:
+        changed = session.info.get("flags_changed", set())
+        changed.discard(nested)
     _cache.clear()
 
 
@@ -361,16 +369,16 @@ async def record_denial(
             subject_id=subject_id,
             detail={"code": code},
         )
-        await audit_service.record(
-            evidence,
-            action=f"governance.{kind}",
-            actor=user,
-            resource_type=subject_type,
-            resource_id=subject_id,
-            outcome="denied",
-            detail={"code": code},
-        )
         await evidence.commit()
+    await audit_service.record_outside_transaction(
+        db,
+        action=f"governance.{kind}",
+        actor=user,
+        resource_type=subject_type,
+        resource_id=subject_id,
+        outcome="denied",
+        detail={"code": code},
+    )
     if kind == "kill_switch":
         GOV_KILL_SWITCH_ACTIONS_TOTAL.inc(target=subject_type)
     elif kind == "budget_exceeded":
