@@ -156,6 +156,7 @@ async def test_waiting_budget_release_after_window_reset(
 
     run = await _run_row(db, test_user, status=AgentRunStatus.waiting_budget)
     run.model_prices = {"input": 1.0, "output": 2.0}
+    run.model = "agnes-2.5-flash"
     db.add(UserBudget(user_id=str(test_user.id), daily_cost_cny_limit=Decimal("100")))
     await db.commit()
 
@@ -169,6 +170,12 @@ async def test_waiting_budget_release_after_window_reset(
     monkeypatch.setattr(module, "AsyncSessionLocal", TestSessionLocal)
     monkeypatch.setattr(module, "AgentQueue", lambda client=None: FakeQueue())
 
+    run.model = "deepseek-v4-flash"
+    await db.commit()
+    assert await module._release_waiting_budget(test_user.id, run.id) is False
+    assert enqueued == []
+    run.model = "agnes-2.5-flash"
+    await db.commit()
     assert await module._release_waiting_budget(test_user.id, run.id) is True
     assert enqueued == [(test_user.id, run.id)]
     await db.refresh(run)

@@ -325,9 +325,10 @@ async def reserve_model_call(
     prices = run.model_prices
     if not prices or prices.get("input") is None or prices.get("output") is None:
         raise BudgetExceededError("price_unknown", "缺少可核验模型单价")
-    input_cost = cost_service.estimate_cny(prices, input_bound, 0)
+    reserve_prices = cost_service.text_reservation_prices(prices)
+    input_cost = cost_service.estimate_cny(reserve_prices, input_bound, 0)
     output = min(4096, (tokens or 0) - input_bound)
-    output_price = Decimal(str(prices["output"])) / Decimal("1000000")
+    output_price = Decimal(str(reserve_prices["output"])) / Decimal("1000000")
     if cost is not None:
         if input_cost > cost:
             output = 0
@@ -352,7 +353,7 @@ async def reserve_model_call(
             )
         )
     run.reserved_tokens = input_bound + output
-    run.reserved_cost_cny = cost_service.estimate_cny(prices, input_bound, output)
+    run.reserved_cost_cny = cost_service.estimate_cny(reserve_prices, input_bound, output)
     db.add(
         AgentModelCall(
             run_id=run.id,
@@ -373,16 +374,25 @@ async def settle_model_call(
     *,
     input_tokens: int,
     output_tokens: int,
+    cached_input_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
 ) -> None:
-    """用供应商返回的真实用量结算，并释放同次调用剩余预留。"""
+    """只以完整供应商用量结算；未知消费继续占用预留。"""
     from app.services.governance import cost_service
 
+    try:
+        cost = cost_service.usage_cost_cny(
+            run.model_prices,
+            input_tokens,
+            output_tokens,
+            cached_input_tokens=cached_input_tokens,
+            reasoning_tokens=reasoning_tokens,
+        )
+    except ValueError as error:
+        raise BudgetExceededError("usage_unconfirmed", str(error)) from error
+    if run.user_id != user.id:
+        raise BudgetExceededError("reservation_owner", "预留归属不匹配")
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
-    run.input_tokens = (run.input_tokens or 0) + input_tokens
-    run.output_tokens = (run.output_tokens or 0) + output_tokens
-    run.estimated_cost_cny = (run.estimated_cost_cny or Decimal("0")) + cost_service.estimate_cny(
-        run.model_prices, input_tokens, output_tokens
-    )
     call = await db.scalar(
         select(AgentModelCall)
         .where(AgentModelCall.run_id == run.id, AgentModelCall.settled.is_(False))
@@ -390,8 +400,18 @@ async def settle_model_call(
     )
     if call is None:
         raise BudgetExceededError("reservation_missing", "调用预留不存在")
+    if input_tokens + output_tokens > call.tokens or cost > call.cost_cny:
+        call.tokens = max(call.tokens, input_tokens + output_tokens)
+        call.cost_cny = max(call.cost_cny, cost)
+        run.reserved_tokens = call.tokens
+        run.reserved_cost_cny = call.cost_cny
+        await db.commit()
+        raise BudgetExceededError("usage_bound_exceeded", "供应商用量超过已声明上界，待核对")
+    run.input_tokens = (run.input_tokens or 0) + input_tokens
+    run.output_tokens = (run.output_tokens or 0) + output_tokens
+    run.estimated_cost_cny = (run.estimated_cost_cny or Decimal("0")) + cost
     call.tokens = input_tokens + output_tokens
-    call.cost_cny = cost_service.estimate_cny(run.model_prices, input_tokens, output_tokens)
+    call.cost_cny = cost
     call.settled = True
     run.reserved_tokens = 0
     run.reserved_cost_cny = Decimal("0")

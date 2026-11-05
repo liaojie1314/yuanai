@@ -501,20 +501,44 @@ class AgentCoordinator:
             usages = [event for event in events if isinstance(event, UsageDelta)]
             if db is not None and self._reserved_call:
                 assert user is not None
-                if usages:
+                try:
+                    if len(usages) != 1 or any(
+                        isinstance(event, ModelFailed) and event.code == "MODEL_EVENT_MALFORMED"
+                        for event in events
+                    ):
+                        raise budget_service.BudgetExceededError(
+                            "usage_unconfirmed", "供应商用量缺失或重复"
+                        )
+                    usage = usages[0]
+                    if (
+                        any(
+                            type(value) is not int or value < 0
+                            for value in (
+                                usage.input_tokens,
+                                usage.output_tokens,
+                                usage.total_tokens,
+                            )
+                        )
+                        or usage.total_tokens != usage.input_tokens + usage.output_tokens
+                    ):
+                        raise budget_service.BudgetExceededError(
+                            "usage_unconfirmed", "供应商用量不一致"
+                        )
                     await budget_service.settle_model_call(
                         db,
                         user,
                         run,
-                        input_tokens=sum(event.input_tokens for event in usages),
-                        output_tokens=sum(event.output_tokens for event in usages),
+                        input_tokens=usage.input_tokens,
+                        output_tokens=usage.output_tokens,
+                        cached_input_tokens=usage.cached_input_tokens,
+                        reasoning_tokens=usage.reasoning_tokens,
                     )
-                else:
+                except budget_service.BudgetExceededError as error:
                     return self._finish(
                         run,
                         AgentRunStatus.waiting_budget,
                         AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED,
-                        "供应商用量未确认，保留预算预留",
+                        str(error),
                     )
             if not events:
                 return self._failure(run, AgentErrorCode.MODEL_FAILED, "模型未返回事件")

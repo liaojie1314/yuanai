@@ -42,3 +42,53 @@ def cny_to_usd_metrics(cost_cny: Decimal) -> float:
     if fx <= 0:
         return 0.0
     return float(cost_cny / fx)
+
+
+def text_reservation_prices(prices: dict[str, float | None]) -> dict[str, float | None]:
+    """按已配置的最高文本分类单价预留，避免缓存/思考价格高于基础价。"""
+    from app.services.governance.model_registry_service import validate_prices
+
+    validate_prices(prices)
+    if prices.get("input") is None or prices.get("output") is None:
+        raise ValueError("文本单价未知")
+    return {
+        "input": max(
+            value for key in ("input", "cached_input") if (value := prices.get(key)) is not None
+        ),
+        "output": max(
+            value for key in ("output", "reasoning") if (value := prices.get(key)) is not None
+        ),
+    }
+
+
+def usage_cost_cny(
+    prices: dict[str, float | None] | None,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cached_input_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
+) -> Decimal:
+    """按供应商完整分类计数结算；计数未知或非法时拒绝而不是填零。"""
+    if not prices:
+        raise ValueError("文本单价未知")
+    text_reservation_prices(prices)
+    if any(type(value) is not int or value < 0 for value in (input_tokens, output_tokens)):
+        raise ValueError("用量计数无效")
+    cost = Decimal("0")
+    for base, special, total, detail in (
+        ("input", "cached_input", input_tokens, cached_input_tokens),
+        ("output", "reasoning", output_tokens, reasoning_tokens),
+    ):
+        base_rate = Decimal(str(prices[base]))
+        special_rate = (
+            Decimal(str(prices[special])) if prices.get(special) is not None else base_rate
+        )
+        if detail is None:
+            if special_rate != base_rate:
+                raise ValueError("特殊计价缺少用量明细")
+            detail = 0
+        if type(detail) is not int or detail < 0 or detail > total:
+            raise ValueError("用量明细无效")
+        cost += (base_rate * (total - detail) + special_rate * detail) / _PER_MTOK
+    return cost

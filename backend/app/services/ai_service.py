@@ -327,6 +327,8 @@ class UsageDelta:
     input_tokens: int
     output_tokens: int
     total_tokens: int
+    cached_input_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1714,15 +1716,41 @@ def _normalize_usage(value: object) -> UsageDelta | None:
     input_tokens = _provider_non_negative_int(_provider_value(value, "prompt_tokens"))
     output_tokens = _provider_non_negative_int(_provider_value(value, "completion_tokens"))
     total_tokens = _provider_non_negative_int(_provider_value(value, "total_tokens"))
-    if input_tokens is None and output_tokens is None and total_tokens is None:
+    if input_tokens is None or output_tokens is None:
         return None
-    input_count = input_tokens or 0
-    output_count = output_tokens or 0
-    total_count = total_tokens if total_tokens is not None else input_count + output_count
+    if _provider_value(value, "total_tokens") is not None and total_tokens is None:
+        return None
+    if total_tokens is not None and total_tokens != input_tokens + output_tokens:
+        return None
+    # 缺少明细保留为未知；需要不同单价的结算不得猜成零。
+    input_details = _provider_value(value, "prompt_tokens_details")
+    output_details = _provider_value(value, "completion_tokens_details")
+    cached = _provider_value(input_details, "cached_tokens")
+    reasoning = _provider_value(output_details, "reasoning_tokens")
+    for detail, ceiling in ((cached, input_tokens), (reasoning, output_tokens)):
+        if detail is not None and (
+            not isinstance(detail, int)
+            or isinstance(detail, bool)
+            or detail < 0
+            or detail > ceiling
+        ):
+            return None
+    for details in (input_details, output_details):
+        for key in (
+            "audio_tokens",
+            "image_tokens",
+            "accepted_prediction_tokens",
+            "rejected_prediction_tokens",
+        ):
+            value = _provider_value(details, key)
+            if value is not None and value != 0:
+                return None
     return UsageDelta(
-        input_tokens=input_count,
-        output_tokens=output_count,
-        total_tokens=total_count,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=input_tokens + output_tokens,
+        cached_input_tokens=_provider_non_negative_int(cached),
+        reasoning_tokens=_provider_non_negative_int(reasoning),
     )
 
 
@@ -1736,7 +1764,10 @@ async def _normalize_agent_stream(
 
     async for chunk in stream:
         choices_value = _provider_value(chunk, "choices")
-        usage_event = _normalize_usage(_provider_value(chunk, "usage"))
+        raw_usage = _provider_value(chunk, "usage")
+        usage_event = _normalize_usage(raw_usage)
+        if raw_usage is not None and usage_event is None:
+            raise _MalformedModelEventError()
         if not isinstance(choices_value, (list, tuple)):
             raise _MalformedModelEventError()
         if not choices_value:
