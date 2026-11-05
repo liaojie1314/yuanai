@@ -293,24 +293,27 @@
 - [ ] **Step 1: 失败测试**：api 层 URL/method/参数序列化断言（MSW）；hooks 的 enabled/loading/失效断言
 - [ ] **Step 2: 确认失败 → Step 3: 实现** — Step 4: `pnpm --filter @yuanai/core test:unit` 通过 + commit：`feat(core): add governance, admin and me api clients with hooks`
 
-## Task 14: 运营后台 Web 15 页
+## Task 14: 独立 Admin Web 应用与 15 页后台
 
 **Files:**
 
-- Create: `apps/web/src/app/(admin)/admin/layout.tsx`（守卫 + 侧导航）、15 个 `page.tsx`
-- Create: `apps/web/src/components/admin/{AdminShell,OverviewCards,AdminTable,UserRowActions,FlagToggle,CircuitButton,DlqActions,DiagnosticViewer,…}.tsx`（共享表格/卡片原语放前三个）
-- Move: `apps/web/src/app/(main)/admin/agent-runs/page.tsx` → `(admin)/admin/agent-runs/`
-- Modify: `apps/web/src/i18n/messages/{zh-CN,en}.json`（约 200 键）、`apps/web/middleware.ts`（/admin 无 token 照旧跳登录；角色判定在 layout）
-- Test: `apps/web/src/components/admin/__tests__/{AdminShell,OverviewCards,FlagAdminPage,AuditLogPage}.test.tsx`（MSW；其余页至少 1 用例：渲染 + 一条数据 + 错误态）
+- Create: `apps/admin/package.json`、Next.js/TypeScript/Vitest/Playwright 配置与独立应用入口（复用已安装的框架版本）
+- Create: `apps/admin/src/app/` 的登录/MFA 与后台布局、15 个管理页面（根路径进入 `/overview`）
+- Create: `apps/admin/src/components/admin/{AdminShell,OverviewCards,AdminTable,UserRowActions,FlagToggle,CircuitButton,DlqActions,DiagnosticViewer,…}.tsx`
+- Move: 原用户 Web 中的管理页面迁入 `apps/admin`；旧地址如保留只做固定后台地址跳转，不传递 token
+- Create: `apps/admin/src/i18n/messages/{zh-CN,en}.json`、独立主题与双语门禁；认证/类型/API/UI 通过现有共享包复用
+- Modify: 根 `package.json`（`dev:admin`、`build:admin` 及运行时预检）、工作区锁文件与必要的 Turbo/CI 配置、开发文档
+- Test: `apps/admin/src/components/admin/__tests__/{AdminShell,OverviewCards,FlagAdminPage,AuditLogPage}.test.tsx`（MSW；其余页覆盖数据、空与错误态）
 
 **Interfaces:**
 
-- Consumes: Task 13 hooks；403 屏（`useAuthQueries` role 不在 admin 集合）
+- Consumes: Task 13 hooks 与既有登录/MFA API；403 屏按实际权限点判断
+- Produces: 独立 `@yuanai/admin` 应用，`pnpm dev:admin` 默认 3004 端口，`pnpm build:admin` 单独构建
 - Produces: 15 页路由 ↔ `ADMIN_NAV` 清单双向 parity 测试（照抄 agentCenters 模式）
 
 - [ ] **Step 1: 失败测试**：parity 测试 + 每页渲染用例 + 非 admin 角色 403 屏 + kill switch 按钮可用性（enabled 属性）+ i18n 英文断言一条
 - [ ] **Step 2: 确认失败 → Step 3: 实现**（表格原语先行，页面薄组装；诊断查看器默认只显示哈希，窗口内字段按后端返回放开）
-- [ ] **Step 4: `pnpm --filter @yuanai/web test:unit` + typecheck + commit**：`feat(web): add 15-page admin console with rbac guard`
+- [ ] **Step 4: `pnpm --filter @yuanai/admin test:unit` + typecheck/lint/独立构建 + commit**：`feat(web): add standalone admin app with governance console`
 
 ## Task 15: 用户控制中心 4 页（含 S47）
 
@@ -385,11 +388,12 @@
 
 **Files:**
 
-- Test: `apps/web/tests/e2e/governance.spec.ts`（真实栈：管理员 MFA 登录 → overview 有数 → kill switch 关工具 → 审计页见记录；用户侧：设预算 → 超限 Run waiting → 权限总览撤销设备）
+- Test: `apps/admin/tests/e2e/governance.spec.ts`（独立后台真实栈：管理员 MFA 登录 → overview 有数 → kill switch 关工具 → 审计页见记录）
+- Test: `apps/web/tests/e2e/governance.spec.ts`（用户 Web：设预算 → 超限 Run waiting → 权限总览撤销设备）
 - Modify: `docs/master-plan.md`（§0 登记 Phase 8 条目状态 + 新债、§1 Phase 8 → ✅/🟡、§2.15 交付证据）、`README.md`、`CLAUDE.md`、`AGENTS.md`（能力清单同步）、`docs/README.md`
 - 回归: 桌面 Electron 冒烟（登录+对话）、Android 模拟器冒烟（adb reverse 真实后端，登录+对话）
 
-- [ ] **Step 1: E2E 真实栈跑通**（`pnpm dev:real` + `E2E_REAL_BACKEND=1 pnpm --filter @yuanai/web test:e2e governance --project=chromium`）
+- [ ] **Step 1: E2E 真实栈跑通**（先 `pnpm dev:real` 与 `pnpm dev:admin`；分别用 `E2E_REAL_BACKEND=1 pnpm --filter @yuanai/web test:e2e governance --project=chromium` 和 `E2E_REAL_BACKEND=1 pnpm --filter @yuanai/admin test:e2e governance --project=chromium`）
 - [ ] **Step 2: 桌面/移动冒烟 + 截图**（改到的界面重截：用户面板入口、admin 壳）
 - [ ] **Step 3: 本地全量 CI**：`pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:unit && pnpm test:coverage` + 后端 `uv run pytest tests/unit tests/integration -q` + ruff + mypy
 - [ ] **Step 4: 文档回写 + commit**：`docs: record phase-8 delivery and register new debts`

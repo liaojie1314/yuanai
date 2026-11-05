@@ -56,19 +56,23 @@ master-plan §0 ⛔ 不做）。
 
 用户 2026-10-24 逐项拍定：
 
-| #   | 决策           | 选择                                                                                             |
-| --- | -------------- | ------------------------------------------------------------------------------------------------ |
-| D1  | 范围           | **整阶段 8 全量**，波次推进，本地全量验收                                                        |
-| D2  | 多租户         | **本轮做**：tenant_id 全表 + TenantContext + 应用层隔离测试                                      |
-| D3  | RLS            | **只评估不落地**，评估结论写 ADR；应用层隔离测试不可省略                                         |
-| D4  | 可观测组件     | **全家桶自托管**：OTel Collector + Langfuse v3 + Prometheus + Grafana + GlitchTip（Sentry 兼容） |
-| D5  | 审计不可变性   | **哈希链**（前条哈希 + DB 触发器禁改删），不做 Merkle/WORM                                       |
-| D6  | 角色集         | **7 角色全建**，`workspace_*` 两个为占位（Phase 9 启用）                                         |
-| D7  | 单价与成本口径 | **CNY/Mtok 落库**（版本化价格表）+ 可配汇率（默认 7.2）折算 USD 指标；界面展示 CNY               |
-| D8  | MFA            | **TOTP 本轮做**：管理员角色登录强制、普通用户可选、break-glass 复用                              |
-| D9  | 模型控制面     | **半迁移覆盖层**：代码 adapter 仍是能力真源，DB 配置叠加启停/价格/限额/灰度/熔断                 |
-| D10 | 验收基线       | 本地全量验收，生产放行 ⛔                                                                        |
-| D11 | 移动/桌面端    | 不动，只做回归冒烟                                                                               |
+| #   | 决策           | 选择                                                                                               |
+| --- | -------------- | -------------------------------------------------------------------------------------------------- |
+| D1  | 范围           | **整阶段 8 全量**，波次推进，本地全量验收                                                          |
+| D2  | 多租户         | **本轮做**：tenant_id 全表 + TenantContext + 应用层隔离测试                                        |
+| D3  | RLS            | **只评估不落地**，评估结论写 ADR；应用层隔离测试不可省略                                           |
+| D4  | 可观测组件     | **全家桶自托管**：OTel Collector + Langfuse v3 + Prometheus + Grafana + GlitchTip（Sentry 兼容）   |
+| D5  | 审计不可变性   | **哈希链**（前条哈希 + DB 触发器禁改删），不做 Merkle/WORM                                         |
+| D6  | 角色集         | **7 角色全建**，`workspace_*` 两个为占位（Phase 9 启用）                                           |
+| D7  | 单价与成本口径 | **CNY/Mtok 落库**（版本化价格表）+ 可配汇率（默认 7.2）折算 USD 指标；界面展示 CNY                 |
+| D8  | MFA            | **TOTP 本轮做**：管理员角色登录强制、普通用户可选、break-glass 复用                                |
+| D9  | 模型控制面     | **半迁移覆盖层**：代码 adapter 仍是能力真源，DB 配置叠加启停/价格/限额/灰度/熔断                   |
+| D10 | 验收基线       | 本地全量验收，生产放行 ⛔                                                                          |
+| D11 | 移动/桌面端    | 不动，只做回归冒烟                                                                                 |
+| D12 | 后台应用边界   | 2026-11-05 用户确认：新建 **`apps/admin` 独立 Next.js 应用**，单独启动/构建/访问，复用共享包和后端 |
+
+2026-11-05 补充：D11 仅获准桌面扫码 MFA 失败状态、转 Web 提示与必要测试的最小修复；
+其余移动/桌面功能范围保持原决策。D12 替代原先把后台放在用户 Web `(admin)` 路由组的安排。
 
 **实现者裁定**（spec 层面定死，不算用户决策）：
 
@@ -278,11 +282,18 @@ API 前缀：`GET /me/permissions`、`POST /me/agent-pause`、`POST /me/revoke-a
 `GET /me/data/export/{job}`、`POST /me/data/delete`、`GET /me/data/jobs/{id}`、
 `PUT /me/retention`、`GET /me/nodes`、`POST /me/nodes/{id}/purge-local`。
 
-## 9. 运营管理后台（Web `(admin)` 路由组）
+## 9. 运营管理后台（独立 `apps/admin` 应用）
 
-新建 `apps/web/src/app/(admin)/admin/`（独立 layout + 左侧导航 + RBAC 客户端守卫：
-非管理角色渲染 403 屏；API 侧 `require_permission` 是真门禁），既有
-`(main)/admin/agent-runs` 页迁入并接 RBAC。15 页对应 API。
+新建 `apps/admin`，复用当前 Next.js 技术栈，拥有独立 package、路由、布局、侧栏、登录/MFA
+入口和构建产物；通过 `@yuanai/types`、`@yuanai/core`、`@yuanai/ui` 复用共享能力，
+不直接依赖 `apps/web` 的内部源码。开发入口为 `pnpm dev:admin`（默认端口 3004），
+根路径进入 `/overview`，15 个管理页面位于该应用自己的根路由下。
+
+角色与权限点来自现有后端认证服务，非授权角色显示 403；API 的 `require_permission`
+仍是真门禁。后台登录也消费同一 MFA 合同，独立浏览器源不通过 URL 传 token。已有用户 Web
+中的管理页面迁出，旧地址如保留跳转，仅跳至配置好的后台地址。用户中心仍位于 `apps/web`。
+后台自有双语资源、主题和组件测试，独立应用需纳入工作区类型/lint/单测/构建及真实 E2E。
+后台 API 前缀保持 `/api/v1/admin`，15 页对应下表中的 API。
 
 路由文件按 phase-8 §12 命名：`api/v1/admin/{users,runs,models,costs,policies,audit,
 system}.py` + 追加 `{tenants,tools,queues,flags,safety,break_glass}.py`；
@@ -387,7 +398,7 @@ Runbook：`docs/runbooks/`（告警 → 诊断路径 → 处置动作，指回 a
 | 安全演练        | 恶意网页诱导发信（策略拒绝外发未审批）；MCP schema 替换（工具契约校验拒绝）；已撤销节点密钥重放 Job（拒）；Worker 重复执行副作用（幂等既有用例复跑）；管理员账户泄漏最小影响（矩阵+MFA+审计链）；Provider 熔断演练（kill switch 后新 Run 阻断） |
 | 灾备演练        | PITR（compose postgres 开 WAL 归档，脚本做 base backup + 时间点恢复 + 审计行校验）；Redis 全丢后从 DB 恢复 Run（既有恢复路径脚本化复跑）；MinIO 对象版本恢复（开桶版本化 + 恢复上一版演练）；审计链 verify；RPO/RTO 结果记 `docs/dr-drills.md`  |
 | 前端            | 新中心与 admin 页组件测试（MSW 打 HTTP 边界）；i18n 双语键；admin 守卫 403 屏                                                                                                                                                                   |
-| E2E/真机        | Web（playwright）：管理员登录（MFA）→ overview → kill switch 一个工具 → 审计可见；用户侧：设预算上限 → 超限 Run waiting → 权限总览撤销设备。桌面/Android 只做回归冒烟                                                                           |
+| E2E/真机        | 独立 Admin Web（playwright）：管理员登录（MFA）→ overview → kill switch 一个工具 → 审计可见；用户 Web：设预算上限 → 超限 Run waiting → 权限总览撤销设备。桌面/Android 只做回归冒烟                                                              |
 
 ## 13. 顺带小任务
 
