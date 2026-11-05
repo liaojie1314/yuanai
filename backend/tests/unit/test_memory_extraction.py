@@ -203,7 +203,6 @@ async def test_run_extraction_routes_style_corrections_to_persona_candidates(
     db.add(user)
     from app.services.governance.tenant_service import ensure_personal_tenant
 
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.flush()
     assistant = Assistant(

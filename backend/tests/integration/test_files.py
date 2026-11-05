@@ -16,6 +16,7 @@ from app.core.security import create_access_token, hash_password
 from app.models.file import File
 from app.models.upload_session import FileUploadSession
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 def _hash(data: bytes) -> str:
@@ -162,6 +163,7 @@ class TestCheckHash:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
         other_token = create_access_token(str(other.id))
         other_headers = {"Authorization": f"Bearer {other_token}"}
@@ -265,6 +267,7 @@ class TestChunkedUpload:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
         other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
         resp = await client.get(
@@ -412,6 +415,7 @@ class TestUploadIsolation:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
         other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
         resp = await client.put(

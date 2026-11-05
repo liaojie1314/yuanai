@@ -56,7 +56,6 @@ async def _other_user(db: AsyncSession) -> User:
     # 建行路径要求用户已绑定租户
     from app.services.governance.tenant_service import ensure_personal_tenant
 
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.flush()
     return user

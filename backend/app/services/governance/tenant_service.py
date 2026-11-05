@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.models.tenant import Tenant, TenantKind
 from app.models.user import User
 
-# 角色白名单：7 值；workspace_* 为 Phase 9 工作空间的占位角色，本轮无任何权限点。
+# 角色白名单：workspace_* 为工作空间的占位角色，尚无权限点。
 ROLES: tuple[str, ...] = (
     "user",
     "support",
@@ -41,27 +41,34 @@ def _platform_admin_allowlist() -> set[str]:
 async def ensure_personal_tenant(db: AsyncSession, user: User) -> Tenant:
     """幂等创建用户的 personal 租户并绑定 users.tenant_id。
 
-    已绑定且租户仍在时原样返回；否则按 `personal:{username}` 查找既有租户，
+    已绑定时原样返回，租户行缺失抛 LookupError；未绑定时按稳定用户 ID 查找既有租户，
     没有才新建（`namespace` 取 `secrets.token_hex(16)` 保证全局唯一）。
     只 flush 不 commit，事务边界由调用方决定。
     """
 
-    if user.tenant_id is not None:
-        bound = await db.get(Tenant, user.tenant_id)
-        if bound is not None:
+    # 查询不能自动插入尚未绑定租户的 pending 用户。
+    with db.no_autoflush:
+        if user.tenant_id is not None:
+            bound = await db.get(Tenant, user.tenant_id)
+            if bound is None:
+                raise LookupError(f"用户绑定的租户不存在: {user.tenant_id}")
             return bound
 
-    name = f"personal:{user.username}"
-    tenant = await db.scalar(
-        select(Tenant).where(Tenant.kind == TenantKind.personal, Tenant.name == name)
-    )
+        if user.id is None:
+            user.id = uuid.uuid4()
+        name = f"personal:{user.id}"
+        tenant = await db.scalar(
+            select(Tenant).where(Tenant.kind == TenantKind.personal, Tenant.name == name)
+        )
     if tenant is None:
-        tenant = Tenant(name=name, namespace=secrets.token_hex(16), kind=TenantKind.personal)
+        tenant = Tenant(
+            id=uuid.uuid4(), name=name, namespace=secrets.token_hex(16), kind=TenantKind.personal
+        )
         db.add(tenant)
-        await db.flush()
-
     user.tenant_id = tenant.id
-    await db.flush()
+    # 没有 ORM relationship 的外键依赖需要显式先写租户；其他待建用户由各自调用绑定。
+    await db.flush([tenant])
+    await db.flush([user])
     return tenant
 
 

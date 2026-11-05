@@ -37,7 +37,6 @@ async def test_select_fresh_node_prefers_online_node_allowing_tool(
         hashed_password=hash_password("Routing-Other-1!"),
     )
     db.add(other_user)
-    await db.flush()
     from app.services.governance.tenant_service import ensure_personal_tenant
 
     await ensure_personal_tenant(db, other_user)

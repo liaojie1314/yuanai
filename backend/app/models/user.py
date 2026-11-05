@@ -35,18 +35,16 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
-    # ── 治理列（Phase 8 多租户与运营）──────────────────
+    # ── 治理列（多租户与运营）──────────────────
     # 角色为 7 值白名单（user/support/operator/security_admin/platform_admin/
     # workspace_member/workspace_admin），合法性由 governance.tenant_service.validate_role
     # 在应用层校验，数据库层不设枚举约束以便扩展。
     role: Mapped[str] = mapped_column(
         String(32), nullable=False, default="user", server_default=text("'user'")
     )
-    # 所属租户：每用户一个 personal tenant；迁移已对存量用户回填。
-    # 注册接线落地（auth_service 调 ensure_personal_tenant）前保持可空，
-    # 届时再收紧为 NOT NULL。
-    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("tenants.id"), nullable=True, index=True
+    # 所属租户必须在用户首次写入前绑定；迁移已对存量用户回填。
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
     )
     # 运营可停用账户；get_current_user 拒绝 inactive 用户
     is_active: Mapped[bool] = mapped_column(
@@ -57,7 +55,7 @@ class User(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     mfa_secret_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # 恢复码哈希记录的密文引用；明文任何地方不落库（phase-8 §9.2）
+    # 恢复码哈希记录的密文引用；明文任何地方不落库
     mfa_recovery_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # 「暂停全部 Agent 执行」的个人开关，改动走审计
     agent_paused: Mapped[bool] = mapped_column(

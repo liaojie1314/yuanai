@@ -13,6 +13,7 @@ from app.core.security import create_access_token
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 class TestCreateShareLink:
@@ -154,6 +155,7 @@ class TestCreateShareLink:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         other_token = create_access_token(str(other.id))

@@ -64,7 +64,6 @@ async def test_agent_models_tenant_filter_cascade_and_idempotency(db, test_user:
     # 助理行要求租户非空：第二个用户先绑租户
     from app.services.governance.tenant_service import ensure_personal_tenant
 
-    await db.flush()
     await ensure_personal_tenant(db, other_user)
     other_assistant.tenant_id = other_user.tenant_id
     await db.flush()

@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.main import app
 from app.models.agent_run import AgentRun
 from app.models.automation import AutomationRun, WebhookEndpoint
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.secret_store import DatabaseSecretStore, TenantSecretStore
 from app.services.webhook_service import (
     SIGNATURE_HEADER,
@@ -469,6 +470,7 @@ async def test_webhook_endpoint_management_is_tenant_scoped(
     )
     async with TestSessionLocal() as session:
         session.add(other)
+        await ensure_personal_tenant(session, other)
         await session.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
 

@@ -8,12 +8,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, func, select
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tenant import Tenant, TenantKind
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 # alembic/versions 不是包，回填函数按文件路径导入，直接测迁移里的真实逻辑
 _MIGRATION_PATH = (
@@ -78,6 +79,7 @@ async def test_user_governance_columns_defaults(db: AsyncSession) -> None:
 
     user = _build_user()
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
 
     loaded = await db.get(User, user.id)
@@ -93,31 +95,36 @@ async def test_user_governance_columns_defaults(db: AsyncSession) -> None:
 async def test_backfill_binds_personal_tenant_for_legacy_users(db: AsyncSession) -> None:
     """存量用户（tenant_id 为空）经迁移回填后全部绑定 personal 租户。"""
 
-    legacy_users = [_build_user() for _ in range(3)]
-    db.add_all(legacy_users)
-    await db.commit()
-
-    await db.run_sync(_load_backfill())
-    await db.commit()
-    # 回填走原生 SQL 绕过了 identity map，先让缓存失效再重查；
-    # id/username 必须在 expire 前取出，过期实例上的属性访问会触发同步懒加载
-    user_ids = [user.id for user in legacy_users]
-    usernames = [user.username for user in legacy_users]
-    db.expire_all()
-
-    for user_id, username in zip(user_ids, usernames, strict=True):
-        reloaded = await db.get(User, user_id)
-        assert reloaded is not None
-        assert reloaded.tenant_id is not None
-        tenant = await db.get(Tenant, reloaded.tenant_id)
-        assert tenant is not None
-        assert tenant.kind is TenantKind.personal
-        assert tenant.name == f"personal:{username}"
-        assert len(tenant.namespace) == 32
-
-    namespaces = (await db.scalars(select(Tenant.namespace))).all()
-    assert len(namespaces) == len(set(namespaces))
-    unbound = await db.scalar(
-        select(func.count()).select_from(User).where(User.tenant_id.is_(None))
-    )
-    assert unbound == 0
+    # 旧结构只在连接内临时表重建；应用表的非空约束始终保留。
+    async with db.begin():
+        await db.execute(
+            text(
+                "CREATE TEMP TABLE users (id uuid PRIMARY KEY, username varchar(50) NOT NULL, "
+                "tenant_id uuid) ON COMMIT DROP"
+            )
+        )
+        await db.execute(
+            text("CREATE TEMP TABLE tenants (LIKE public.tenants INCLUDING ALL) ON COMMIT DROP")
+        )
+        for _ in range(3):
+            await db.execute(
+                text("INSERT INTO users (id, username) VALUES (:id, :username)"),
+                {"id": uuid.uuid4(), "username": uuid.uuid4().hex[:12]},
+            )
+        await db.run_sync(_load_backfill())
+        await db.run_sync(_load_backfill())
+        rows = (
+            await db.execute(
+                text(
+                    "SELECT users.username, tenants.name, tenants.namespace, tenants.kind "
+                    "FROM users JOIN tenants ON users.tenant_id = tenants.id"
+                )
+            )
+        ).all()
+        assert len(rows) == 3
+        assert len({row.namespace for row in rows}) == 3
+        for row in rows:
+            assert row.name == f"personal:{row.username}"
+            assert row.kind == "personal"
+            assert len(row.namespace) == 32
+        assert await db.scalar(text("SELECT count(*) FROM users WHERE tenant_id IS NULL")) == 0

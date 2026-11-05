@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 class TestUpdateProfile:
@@ -49,6 +50,7 @@ class TestUpdateProfile:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         response = await client.patch(
@@ -137,6 +139,7 @@ class TestChangeEmail:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         response = await client.patch(
@@ -208,7 +211,6 @@ class TestClearAllConversations:
         # 会话行要求租户非空：先给第二个用户绑租户再建行
         from app.services.governance.tenant_service import ensure_personal_tenant
 
-        await db.flush()
         await ensure_personal_tenant(db, other)
         await db.commit()
 

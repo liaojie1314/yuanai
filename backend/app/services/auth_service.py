@@ -55,6 +55,7 @@ async def register(req: RegisterRequest, db: AsyncSession) -> AuthResponse:
         hashed_password=hash_password(req.password),
     )
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
     return await build_auth_response(user, db, audit_action="auth.register")

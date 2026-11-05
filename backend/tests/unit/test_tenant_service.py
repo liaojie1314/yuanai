@@ -52,13 +52,12 @@ async def test_ensure_personal_tenant_is_idempotent(db: AsyncSession) -> None:
 
     user = _build_user()
     db.add(user)
-    await db.flush()
 
     first = await ensure_personal_tenant(db, user)
     await db.commit()
 
     assert first.kind is TenantKind.personal
-    assert first.name == f"personal:{user.username}"
+    assert first.name == f"personal:{user.id}"
     assert user.tenant_id == first.id
 
     second = await ensure_personal_tenant(db, user)
@@ -74,7 +73,6 @@ async def test_personal_tenant_namespace_is_32_hex_and_unique(db: AsyncSession) 
     user_a = _build_user()
     user_b = _build_user()
     db.add_all([user_a, user_b])
-    await db.flush()
 
     tenant_a = await ensure_personal_tenant(db, user_a)
     tenant_b = await ensure_personal_tenant(db, user_b)
@@ -93,7 +91,7 @@ async def test_ensure_platform_admin_grants_role_from_whitelist(
 
     user = _build_user()
     db.add(user)
-    await db.flush()
+    await ensure_personal_tenant(db, user)
     monkeypatch.setattr(settings, "platform_admin_user_ids", str(user.id))
 
     await ensure_platform_admin(db, user)
@@ -109,7 +107,7 @@ async def test_ensure_platform_admin_leaves_role_when_not_whitelisted(
 
     user = _build_user()
     db.add(user)
-    await db.flush()
+    await ensure_personal_tenant(db, user)
     monkeypatch.setattr(settings, "platform_admin_user_ids", "")
 
     await ensure_platform_admin(db, user)
@@ -123,7 +121,6 @@ async def test_get_tenant_ctx_returns_triple(db: AsyncSession) -> None:
 
     user = _build_user()
     db.add(user)
-    await db.flush()
     tenant = await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
@@ -137,8 +134,6 @@ async def test_get_tenant_ctx_rejects_user_without_tenant(db: AsyncSession) -> N
     """尚未绑定租户的账户不能派生租户上下文。"""
 
     user = _build_user()
-    db.add(user)
-    await db.flush()
 
     with pytest.raises(HTTPException):
         await get_tenant_ctx(user)

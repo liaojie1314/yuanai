@@ -147,6 +147,8 @@ async def test_admin_without_mfa_blocked_until_enrolled(
     admin_auth_headers: dict[str, str],
     mfa_redis: _FakeRedis,
 ) -> None:
+    admin_user.mfa_enabled = False
+    await db.commit()
     blocked = await client.get("/api/v1/admin/agent-runs", headers=admin_auth_headers)
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["code"] == "MFA_ENROLLMENT_REQUIRED"

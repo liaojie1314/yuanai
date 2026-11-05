@@ -33,6 +33,7 @@ from app.core.config import settings
 from app.core.redis import redis_client
 from app.models.user import User
 from app.schemas.auth import AuthResponse
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 # ── GitHub 常量 ──────────────────────────────────────
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
@@ -440,6 +441,7 @@ async def _link_or_create_user(provider: str, profile: dict[str, str], db: Async
     )
     setattr(user, id_attr, provider_id)
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
     return user

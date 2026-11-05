@@ -246,7 +246,7 @@ async def test_user(db: AsyncSession) -> User:
     """创建并持久化绑定 personal 租户的测试用户（密码: Test1234!）。
 
     核心表 tenant_id 列 NOT NULL 之后，任何写库测试都要求用户先有租户，
-    因此建用户后立即懒建租户并回填 tenant_id 再提交。
+    因此首次写入用户前必须绑定租户再提交。
     """
     from app.services.governance.tenant_service import ensure_personal_tenant
 
@@ -257,7 +257,6 @@ async def test_user(db: AsyncSession) -> User:
         hashed_password=hash_password("Test1234!"),
     )
     db.add(user)
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
@@ -281,9 +280,10 @@ async def _user_with_role(db: AsyncSession, *, role: str, email: str, username: 
         username=username,
         hashed_password=hash_password("Test1234!"),
         role=role,
+        # 管理员角色的权限门要求已绑定 MFA；测试环境统一视为已绑定
+        mfa_enabled=role in {"operator", "security_admin", "platform_admin"},
     )
     db.add(user)
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)

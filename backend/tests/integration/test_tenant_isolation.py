@@ -38,7 +38,6 @@ async def _make_user(db: AsyncSession, name: str) -> User:
         hashed_password=hash_password("Test1234!"),
     )
     db.add(user)
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)

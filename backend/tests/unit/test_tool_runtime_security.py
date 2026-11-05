@@ -18,6 +18,7 @@ from app.models.tool_runtime import (
     ToolExecutionStatus,
 )
 from app.services.agent.approval_service import ApprovalService
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.tool_runtime_service import (
     ToolRuntimeError,
     ToolRuntimeService,
@@ -193,6 +194,7 @@ async def test_manual_execution_rejects_cross_tenant_connection(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.flush()
     connection = await _add_connection(db, user_id=other_user.id, scopes=["account.read"])
     service = ToolRuntimeService(_scoped_registry())
@@ -481,6 +483,7 @@ async def test_artifact_and_node_records_are_tenant_scoped(db: AsyncSession, tes
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.flush()
     service = ToolRuntimeService()
     artifact = await service.create_artifact(

@@ -17,6 +17,7 @@ from app.models.expo_push_token import ExpoPushToken
 from app.models.push_subscription import PushSubscription
 from app.models.user import User
 from app.services import push_service
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 _SUB_BODY = {
     "endpoint": "https://push.example.com/ep/abc123",
@@ -202,6 +203,7 @@ class TestPushService:
         monkeypatch.setattr(settings, "vapid_private_key", "priv")
         other = User(id=uuid.uuid4(), email="other@example.com", username="otheru")
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
         db.add(PushSubscription(user_id=other.id, endpoint="https://p/other", p256dh="k", auth="a"))
         await db.commit()
@@ -294,6 +296,7 @@ class TestExpoUnregister:
     ) -> None:
         other = User(id=uuid.uuid4(), email="other2@example.com", username="otheru2")
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
         db.add(ExpoPushToken(user_id=other.id, token="ExponentPushToken[other]", platform="ios"))
         await db.commit()

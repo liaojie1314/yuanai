@@ -406,12 +406,15 @@ async def test_mcp_approval_rejects_parameter_substitution(
 async def test_mcp_rejects_cross_tenant_server_and_connection(db: AsyncSession, test_user) -> None:
     """MCP Server 和凭证连接不能跨租户拼接。"""
 
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
     other = type(test_user)(
         email="other-mcp@example.com",
         username="other-mcp",
         hashed_password=test_user.hashed_password,
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     await db.refresh(other)
     connection = ToolConnection(
@@ -546,7 +549,6 @@ async def test_stdio_mcp_rejects_cross_tenant_secret_reference_before_worker_spa
     # 认证路由现在统一要求租户上下文：第二个用户也先绑租户
     from app.services.governance.tenant_service import ensure_personal_tenant
 
-    await db.flush()
     await ensure_personal_tenant(db, other)
     await db.commit()
     secret_store = TenantSecretStore(

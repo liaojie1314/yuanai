@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, hash_password
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.tool_runtime_service import ToolRuntimeService
 
 
@@ -49,6 +50,7 @@ async def test_connection_and_artifact_access_are_tenant_scoped(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     await db.refresh(other)
 

@@ -27,6 +27,7 @@ from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStat
 from app.models.assistant import Assistant
 from app.models.user import User
 from app.schemas.agent import AgentRunCreateRequest
+from app.services.governance.tenant_service import ensure_personal_tenant
 from tests.conftest import TEST_DATABASE_URL
 
 
@@ -309,6 +310,7 @@ async def test_run_and_events_are_tenant_isolated(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
     response = await client.get(f"/api/v1/agent/runs/{run.id}", headers=other_headers)

@@ -44,7 +44,6 @@ async def _other_user(db) -> tuple[User, dict[str, str]]:
         hashed_password="x",
     )
     db.add(user)
-    await db.flush()
     await ensure_personal_tenant(db, user)
     await db.commit()
     return user, {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
@@ -70,7 +69,6 @@ async def test_memory_lifecycle_is_authenticated_and_tenant_scoped(
         hashed_password="x",
     )
     db.add_all([assistant, other])
-    await db.flush()
     # 第二个用户要走认证 API，必须先绑定租户
     await ensure_personal_tenant(db, other)
     await db.commit()

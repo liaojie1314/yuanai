@@ -310,7 +310,6 @@ async def test_ingest_rejects_other_tenant_base_and_file(
     # 认证路由现在统一要求租户上下文：第二个用户也先绑租户
     from app.services.governance.tenant_service import ensure_personal_tenant
 
-    await db.flush()
     await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}

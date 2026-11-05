@@ -1,7 +1,7 @@
 """require_permission 依赖工厂与认证门禁的集成契约。
 
 覆盖：admin 端点 403/放行、inactive 用户 401、四条发 token 路径的
-personal 租户懒建接线（register / OAuth 回调 / 存量登录补齐 /
+personal 租户绑定接线（register / OAuth 回调 / 存量登录保留 /
 platform_admin 白名单授予）。
 """
 
@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, hash_password
 from app.models.user import User
 from app.services import oauth_service
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 # 测试环境统一使用 conftest 里注入的 debug bypass 值作为验证码
 VALID_CODE = "888888"
@@ -143,17 +144,19 @@ async def test_oauth_new_user_binds_personal_tenant(
     assert user.tenant_id is not None
 
 
-async def test_login_backfills_missing_tenant_for_legacy_user(
+async def test_login_preserves_tenant_for_legacy_user(
     client: AsyncClient, db: AsyncSession
 ) -> None:
-    """存量用户（迁移前建号、无租户）登录成功路径自动补齐 personal 租户。"""
+    """存量用户登录成功后保留既有个人租户绑定。"""
     legacy = User(
         email="rbac-legacy@example.com",
         username="rbaclegacy",
         hashed_password=hash_password("LegacyPass1!"),
     )
     db.add(legacy)
+    await ensure_personal_tenant(db, legacy)
     await db.commit()
+    tenant_id = legacy.tenant_id
 
     response = await client.post(
         "/api/v1/auth/login",
@@ -162,7 +165,7 @@ async def test_login_backfills_missing_tenant_for_legacy_user(
     assert response.status_code == 200, response.text
 
     await db.refresh(legacy)
-    assert legacy.tenant_id is not None
+    assert legacy.tenant_id == tenant_id
 
 
 async def test_login_grants_platform_admin_from_allowlist(
@@ -175,6 +178,7 @@ async def test_login_grants_platform_admin_from_allowlist(
         hashed_password=hash_password("Bootstrap1!"),
     )
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     monkeypatch.setattr(settings, "platform_admin_user_ids", str(user.id))
 

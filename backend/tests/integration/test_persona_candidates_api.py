@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.assistant import Assistant
 from app.models.persona import PersonaCandidate, PersonaCandidateSource
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 async def _assistant(client: AsyncClient, headers: dict[str, str], db: AsyncSession) -> Assistant:
@@ -174,6 +175,7 @@ async def test_other_users_candidate_is_404(
         hashed_password="x",
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
 
