@@ -241,6 +241,12 @@ Browser Worker 的浏览器二进制必须来自已有系统安装或显式 `exe
 
 > **注意**：PostgreSQL 映射到宿主机 5433 端口（非标准 5432），以避免与本机已有的 PostgreSQL 实例冲突。
 
+MinIO 的宿主机端口可通过启动环境中的 `MINIO_API_PORT` 和 `MINIO_CONSOLE_PORT`
+覆盖，默认分别为 `9000` 和 `9001`；容器端口保持 `9000` / `9001`。
+`pnpm dev:real` 的启动提示使用 `MINIO_CONSOLE_PORT` 显示控制台地址。
+覆盖 S3 端口时，还需同步后端的 `S3_ENDPOINT_URL` 与 `S3_PUBLIC_URL`，使其指向
+所选的 `MINIO_API_PORT`；端口变量不修改已有 MinIO 数据卷。
+
 ### 注册第一个账号
 
 直接访问 [http://localhost:3000/register](http://localhost:3000/register) 注册。  

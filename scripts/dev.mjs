@@ -162,7 +162,7 @@ banner([
   `  Web 前端  →  http://localhost:3000`,
   `  后端 API  →  http://localhost:8000`,
   `  API 文档  →  http://localhost:8000/docs`,
-  `  MinIO     →  http://localhost:9001  (minioadmin / minioadmin)`,
+  `  MinIO     →  http://localhost:${process.env.MINIO_CONSOLE_PORT || '9001'}  (minioadmin / minioadmin)`,
   '',
   '  按 Ctrl+C 退出（后端进程将自动停止）',
 ])
