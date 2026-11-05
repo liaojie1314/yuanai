@@ -1,11 +1,10 @@
-"""add audit events hash chain
+"""创建审计事件表与哈希链。
 
 Revision ID: z3f4a5b6c7d8
 Revises: z4a5b6c7d8e9
 
-创建 append-only 的 `audit_events` 表与拒绝 UPDATE/DELETE 的数据库触发器
-（phase-8 §7.2 哈希链深度）；同时把 `users.tenant_id` 收紧为 NOT NULL
-（T1/T3 已完成全量回填与四条建用户路径接线）。
+创建只允许追加的 `audit_events` 表与拒绝 UPDATE/DELETE 的数据库触发器；
+同时把 `users.tenant_id` 收紧为 NOT NULL，要求所有用户都有租户归属。
 """
 
 from collections.abc import Sequence

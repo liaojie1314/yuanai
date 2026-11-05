@@ -1,9 +1,9 @@
-"""add user budgets and cny cost column
+"""用户预算与人民币成本字段。
 
 Revision ID: z6c7d8e9f0a1
 Revises: z5b6c7d8e9f0
 
-预算与成本核算（phase-8 §3.3 / §5.2）：`user_budgets` 表、
+预算与成本核算：`user_budgets` 表、
 `agent_runs.estimated_cost_cny`（成本唯一真源，CNY）、automations 三条独立预算列。
 waiting_budget 是非原生枚举值，无需 DDL（status 列为 varchar 存储）。
 """

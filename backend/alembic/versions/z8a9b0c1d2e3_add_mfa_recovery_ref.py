@@ -1,9 +1,9 @@
-"""add mfa recovery ref
+"""MFA 恢复码的密文引用。
 
 Revision ID: z8a9b0c1d2e3
 Revises: z7d8e9f0a1b2
 
-MFA 恢复码哈希记录的密文引用列（phase-8 §9.2）。
+MFA 恢复码哈希记录的密文引用列。
 """
 
 from collections.abc import Sequence

@@ -297,7 +297,6 @@ async def unlink_google(current_user: CurrentUser, db: DB) -> UserResponse:
     return UserResponse.model_validate(current_user)
 
 
-# ── GitHub OAuth ─────────────────────────────────────────────
 @router.get("/github")
 async def github_authorize(mobile: int = 0, desktop: int = 0) -> RedirectResponse:
     """302 到 GitHub 授权页；state 写入 Redis 供 callback 校验。
@@ -321,7 +320,7 @@ async def github_callback(
     error: str | None = None,
     error_description: str | None = None,
 ) -> RedirectResponse:
-    """GitHub 回调：exchange code → 创建/关联用户 → 带 token 跳回前端。
+    """GitHub 回调：交换授权码 → 创建/关联用户 → 带 token 跳回前端。
 
     任何失败都以 `error` / `error_description` 参数回跳前端 callback 页面，
     由前端统一渲染成 toast，不在此处返回 JSON（避免用户看到裸 500 页面）。
@@ -360,7 +359,6 @@ async def github_callback(
     )
 
 
-# ── Google OAuth ─────────────────────────────────────────────
 @router.get("/google")
 async def google_authorize(mobile: int = 0, desktop: int = 0) -> RedirectResponse:
     """302 到 Google 授权页；state 写入 Redis 供 callback 校验。
@@ -384,7 +382,7 @@ async def google_callback(
     error: str | None = None,
     error_description: str | None = None,
 ) -> RedirectResponse:
-    """Google 回调：exchange code → 创建/关联用户 → 带 token 跳回前端。
+    """Google 回调：交换授权码 → 创建/关联用户 → 带 token 跳回前端。
 
     与 GitHub 回调同构：任何失败都以 `error` / `error_description` 参数回跳前端
     callback 页面，由前端统一渲染成 toast。
@@ -424,8 +422,8 @@ async def google_callback(
 async def google_native_login(req: GoogleNativeLoginRequest, db: DB) -> AuthResponse:
     """原生 Google Sign-In：用移动端 SDK 返回的 id_token 换本站 JWT。
 
-    服务端校验 id_token 的签名 / `iss` / `exp` / `aud`（见
-    `oauth_service.verify_google_id_token`），再按 `google_id` → email 顺序
+    服务端经 `oauth_service.verify_google_id_token` 校验 id_token 的签名、
+    `iss` / `exp` / `aud`，再按 `google_id` → email 顺序
     关联或新建用户，签发与 Web 回调同口径的 access/refresh token。
     """
     try:
@@ -476,7 +474,7 @@ class MfaEnableResponse(BaseModel):
 
 @router.post("/mfa/setup", response_model=MfaSetupResponse)
 async def mfa_setup(current_user: CurrentUser, db: DB) -> MfaSetupResponse:
-    """生成新的 TOTP 密钥（未启用态），返回扫码 URI。"""
+    """生成新的 TOTP 密钥，返回扫码 URI。"""
 
     _, uri = await mfa_service.begin_enrollment(db, current_user)
     return MfaSetupResponse(otpauthUri=uri)

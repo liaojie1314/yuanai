@@ -1,4 +1,4 @@
-"""用户预算：软提醒与硬上限（phase-8 §3.3）。"""
+"""用户预算：软提醒与硬上限。"""
 
 from __future__ import annotations
 
@@ -14,8 +14,7 @@ from app.core.database import Base
 class UserBudget(Base):
     """用户级预算上限；未设置（无行或列空）= 不限，仅受平台默认约束。
 
-    硬上限触发后现有 Run 进入 waiting_budget，预算窗口重置后由恢复逻辑转回。
-    绝不静默换便宜模型。
+    保存月度 token、月度/每日 CNY 上限与软提醒阈值，供预算服务检查用量。
     """
 
     __tablename__ = "user_budgets"

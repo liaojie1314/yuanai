@@ -193,7 +193,7 @@ class ToolExecution(Base):
     arguments_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     arguments_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    # 生效策略版本（phase-8 §6.2：每次执行记录当刻策略）
+    # 执行时生效的策略版本
     policy_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[ToolExecutionStatus] = mapped_column(
         Enum(ToolExecutionStatus, native_enum=False, length=12),

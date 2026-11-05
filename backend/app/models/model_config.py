@@ -1,4 +1,4 @@
-"""模型控制面：DB 配置叠加层与版本化价格（phase-8 §5）。"""
+"""模型控制面：DB 配置叠加层与版本化价格。"""
 
 from __future__ import annotations
 
@@ -21,8 +21,7 @@ class CircuitState(enum.StrEnum):
 class ModelConfig(Base):
     """模型治理配置：代码 adapter 仍是能力真源，本表只做启停/限额/灰度/熔断覆盖。
 
-    无配置行的模型沿用代码目录默认行为（全部可用）——半迁移的第一步，
-    不要求一次性补全目录里每个模型。
+    无配置行的模型沿用代码目录默认行为。
     """
 
     __tablename__ = "model_configs"
@@ -53,7 +52,7 @@ class ModelConfig(Base):
     )
 
 
-# 价格键固定七类；值为 CNY 单价（文本类 per-Mtok、图像音频 per-千次），无价键留 null
+# 价格键固定七类；值为 CNY 单价（文本按每百万 token，图像音频按每千次），无价键留 null
 PRICE_KINDS = ("input", "output", "cached_input", "reasoning", "embedding", "image", "audio")
 
 

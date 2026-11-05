@@ -64,7 +64,7 @@ class Automation(Base):
     __tablename__ = "automations"
     __table_args__ = (Index("ix_automations_user_status", "user_id", "status"),)
 
-    # 每自动化独立预算（单次/日/月，CNY）；空 = 不限（phase-8 §3.3）
+    # 每个自动化的独立预算（单次/日/月，CNY）；空 = 不限
     budget_per_run_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
     budget_daily_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
     budget_monthly_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)

@@ -39,7 +39,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "AUTH_TOKEN_INVALID", "message": "用户不存在"},
         )
-    # 运营停用的账户立即失效：即使 access token 未过期也拒绝（spec §5.1）
+    # 运营停用的账户立即失效：即使 access token 未过期也拒绝
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -61,7 +61,7 @@ async def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 DB = Annotated[AsyncSession, Depends(get_db)]
 
-# 租户上下文三元组：(tenant_id, user_id, role)，由 get_current_user 派生（spec §4.3）。
+# 租户上下文三元组：(tenant_id, user_id, role)，由 get_current_user 派生。
 # service 层签名显式接收它，写入路径统一从这里取 tenant_id。
 TenantCtx = tuple[uuid.UUID, uuid.UUID, str]
 
@@ -81,7 +81,7 @@ TenantContext = Annotated[TenantCtx, Depends(get_tenant_ctx)]
 
 
 def require_permission(perm: str) -> Callable[[User], Awaitable[User]]:
-    """生成校验单个权限点的 FastAPI 依赖工厂（spec §5.1）。
+    """生成校验单个权限点的 FastAPI 依赖工厂。
 
     权限点必须在 ``PERMISSIONS`` 全集内，否则工厂阶段直接抛 ``ValueError``，
     让拼写错误在启动时暴露而不是静默 403。判定走 ``has_permission``，

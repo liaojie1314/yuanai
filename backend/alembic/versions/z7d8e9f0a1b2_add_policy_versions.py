@@ -1,9 +1,9 @@
-"""add policy versions and data classification columns
+"""策略版本与数据分级字段。
 
 Revision ID: z7d8e9f0a1b2
 Revises: z6c7d8e9f0a1
 
-策略版本化 + 数据分级声明（phase-8 §6/§10）：`policy_versions` 表、
+策略版本化 + 数据分级声明：`policy_versions` 表、
 `tool_executions.policy_version_id`（每次执行记录生效策略版本）、
 `agent_runs.policy_version_ids`（Run 启动时钉住各层版本）、
 `knowledge_sources` / `mcp_servers` 的 `max_data_classification` 声明列。

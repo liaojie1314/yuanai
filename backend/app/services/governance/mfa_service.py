@@ -1,4 +1,4 @@
-"""TOTP MFA：绑定、两步登录质询、恢复码与防重放（phase-8 §9.2）。
+"""TOTP MFA：绑定、两步登录质询、恢复码与防重放。
 
 密钥只以 TenantSecretStore 密文落库（users.mfa_secret_ref），任何表不存明文；
 恢复码以 bcrypt 哈希同样入密文库，明文只在启用成功时返回一次。
@@ -35,7 +35,7 @@ class MfaError(ValueError):
 
 
 def admin_role_required_mfa(role: str) -> bool:
-    """管理员角色登录强制 MFA（spec §5.1 角色集）。"""
+    """管理员角色登录强制 MFA（角色集）。"""
 
     return role in {"operator", "security_admin", "platform_admin"}
 
@@ -45,10 +45,10 @@ async def _store(user: User) -> TenantSecretStore:  # noqa: ARG001
 
 
 async def begin_enrollment(db: AsyncSession, user: User) -> tuple[str, str]:
-    """生成新 TOTP 密钥（未启用态），返回 (secret, otpauth URI)。
+    """生成并保存新的 TOTP 密钥，返回 (secret, otpauth URI)。
 
-    密钥立即密文落库但 mfa_enabled 保持 False，直到 verify_and_enable 成功；
-    重复调用覆盖旧密钥（未完成的两步绑定可重开）。
+    密钥立即加密落库，mfa_enabled 保留当前值；重复调用替换旧密钥。
+    verify_and_enable 负责校验首码并启用 MFA。
     """
 
     secret = pyotp.random_base32()

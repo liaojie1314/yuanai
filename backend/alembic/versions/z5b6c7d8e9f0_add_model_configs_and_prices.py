@@ -1,9 +1,9 @@
-"""add model configs and versioned prices
+"""模型配置与版本化价格。
 
 Revision ID: z5b6c7d8e9f0
 Revises: z3f4a5b6c7d8
 
-模型控制面两张表（phase-8 §5 半迁移覆盖层）：`model_configs`（启停/展示名/限额/
+模型控制面两张表：`model_configs`（启停/展示名/限额/
 灰度/熔断）与 `model_prices`（版本化 CNY 单价）。种子价格取自代码目录中
 DeepSeek 两个模型的静态定价（agnes 系列代码目录无价，不造数）。
 """

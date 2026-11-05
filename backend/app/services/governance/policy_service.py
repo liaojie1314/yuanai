@@ -1,4 +1,4 @@
-"""策略服务：层级合并（只紧不松）、版本钉住与数据分级执行（phase-8 §6/§10）。"""
+"""策略服务：层级合并（只紧不松）、版本钉住与数据分级执行。"""
 
 from __future__ import annotations
 
@@ -138,7 +138,7 @@ async def resolve(
 ) -> EffectivePolicy:
     """按 platform → tenant → user → assistant 逐层合并出生效策略。
 
-    无任何策略行时返回空规则（沿用现有 Phase 5 行为，兼容存量）。
+    无任何策略行时返回空规则与空来源版本集合。
     """
 
     layers: list[tuple[PolicyScope, tuple[object | None, ...]]] = [
@@ -164,7 +164,7 @@ async def resolve(
 
 
 def tool_decision(spec: ToolSpec, policy: EffectivePolicy) -> tuple[bool, str | None]:
-    """按生效策略判定工具可否执行（Phase 5 风险边界之上的治理层）。
+    """依据生效策略检查工具白名单、数据分级和风险上限。
 
     返回 (allowed, 拒绝码)；None 表示放行。
     """

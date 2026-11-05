@@ -8,7 +8,7 @@
   ``s3.complete_multipart_upload`` 合并对象、落库 ``File``。
 - **秒传**：POST ``/files/check-hash`` 校验 hash → 命中返回既有 File；未命中 404。
 - **断点**：前端在同一 hash 上再次 POST ``/files/upload-session`` 会拿到既有的 pending 会话
-  （find-or-create 幂等）；GET ``/files/upload-session/{sid}`` 拉回已上传分片列表继续上传。
+  （查找或创建，保持幂等）；GET ``/files/upload-session/{sid}`` 拉回已上传分片列表继续上传。
 """
 
 import uuid
@@ -32,9 +32,6 @@ from app.services.storage_service import storage
 router = APIRouter(prefix="/files", tags=["files"])
 
 SESSION_TTL_HOURS = 24
-
-
-# ── 响应 Schema ───────────────────────────────────────────────────────────────
 
 
 class FileResponse(BaseModel):
@@ -67,9 +64,6 @@ class UploadSessionResponse(BaseModel):
     expires_at: datetime
 
 
-# ── 请求 Schema ───────────────────────────────────────────────────────────────
-
-
 class CheckHashRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
 
@@ -84,9 +78,6 @@ class CreateUploadSessionRequest(BaseModel):
     size_bytes: int
     total_chunks: int
     file_hash: str | None = None
-
-
-# ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
 
 def _ext_from_filename(filename: str) -> str:
@@ -132,9 +123,6 @@ def _session_response(session: FileUploadSession) -> UploadSessionResponse:
 
 def _is_expired(session: FileUploadSession) -> bool:
     return datetime.now(UTC) > session.expires_at
-
-
-# ── 端点 ──────────────────────────────────────────────────────────────────────
 
 
 @router.post("/check-hash", response_model=FileResponse)
@@ -261,7 +249,7 @@ async def create_upload_session(
             400, {"code": "INVALID_TOTAL_CHUNKS", "message": "total_chunks 必须 ≥ 1"}
         )
 
-    # find-or-create：命中相同 hash 的活跃会话则复用（断点续传的关键）
+    # 命中相同 hash 的活跃会话则复用，保持断点续传的幂等性
     if req.file_hash:
         existing = await db.execute(
             select(FileUploadSession).where(
@@ -412,9 +400,6 @@ async def abort_upload_session(session_id: uuid.UUID, current_user: CurrentUser,
         await storage.abort_multipart(session.s3_key, session.s3_upload_id)
     session.status = "aborted"
     await db.commit()
-
-
-# ── 会话加载与权限校验 ────────────────────────────────────────────────────────
 
 
 async def _load_session(

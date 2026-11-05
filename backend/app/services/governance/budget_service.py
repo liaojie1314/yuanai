@@ -1,4 +1,4 @@
-"""预算服务：用户/自动化/平台默认三层取 min，硬上限原子判定（phase-8 §3.3）。"""
+"""预算服务：用户/自动化/平台默认三层取最小值，按用量检查硬上限。"""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def _lock_key(user_id: uuid.UUID) -> int:
 
 
 async def window_spend(db: AsyncSession, user_id: uuid.UUID, start: datetime) -> WindowSpend:
-    """聚合窗口内 Run 的 token 与 CNY 成本（waiting 状态不计入）。"""
+    """聚合窗口内 Run 的 token 与 CNY 成本（waiting_budget 状态不计入）。"""
 
     row = (
         await db.execute(
@@ -134,7 +134,7 @@ async def check_budget_gate(
 ) -> None:
     """预算闸：软提醒推送 + 硬上限抛 BudgetExceededError 并落 safety_event。
 
-    判定与聚合在同一事务内，以用户级咨询锁串行化——并发 Run 只有一个能过闸。
+    判定与聚合在同一事务内，以用户级咨询锁串行化。
     """
 
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})

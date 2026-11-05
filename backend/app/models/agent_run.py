@@ -104,9 +104,9 @@ class AgentRun(Base):
         index=True,
     )
     model: Mapped[str] = mapped_column(String(100), nullable=False)
-    # 用户请求的模型（与实际路由模型可能因 fallback 不同，phase-8 §5）
+    # 用户请求的模型；实际路由模型可能因回退而不同
     requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    # Run 启动时钉住的策略版本（{scope: policy_version_id}，phase-8 §6.2）
+    # Run 启动时固定的策略版本（{scope: policy_version_id}）
     policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     max_steps: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=12)
     current_step: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)

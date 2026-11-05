@@ -1,4 +1,4 @@
-"""审计事件：append-only 哈希链，phase-8 §7.2。"""
+"""只允许追加的审计事件与可校验哈希链。"""
 
 from __future__ import annotations
 

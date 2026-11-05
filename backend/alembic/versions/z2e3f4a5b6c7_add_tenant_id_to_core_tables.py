@@ -1,14 +1,14 @@
-"""核心业务表全量回填 tenant_id
+"""核心业务表的租户列回填与约束。
 
 Revision ID: z2e3f4a5b6c7
 Revises: z1d2e3f4a5b6
 
-给 18 张核心表加 `tenant_id`（Task 1 清单内的全部表）：加列 → 从 users（或经父表）
-回填 → SET NOT NULL → 外键 → 索引。子表（messages、agent_steps、knowledge_documents、
+为 18 张核心表添加 `tenant_id`：加列 → 从 users（或经父表）回填 → SET NOT NULL →
+外键 → 索引。子表（messages、agent_steps、knowledge_documents、
 knowledge_chunks、automation_triggers、agent_events、ingestion_jobs 等）不加冗余列，
-隔离边界经父表外键派生（spec §4.3）。users.tenant_id 本轮保持可空，注册路径接线后
-再收紧。列上不设 server_default：回填是一次性 UPDATE，新写入一律由应用层显式提供
-租户，默认值会掩盖漏填的创建点。
+隔离边界经父表外键派生。users.tenant_id 在此迁移中保持可空。
+tenant_id 列不设 server_default：回填是一次性 UPDATE，新写入一律由应用层显式提供
+租户，避免默认值掩盖漏填的创建点。
 """
 
 from collections.abc import Sequence
