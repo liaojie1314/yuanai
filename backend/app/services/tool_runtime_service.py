@@ -27,7 +27,7 @@ from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.agent_run import AgentRun
+from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.tool_runtime import (
     Artifact,
@@ -515,6 +515,7 @@ class ToolRuntimeService:
             idempotency_key=idempotency_key,
             connection_id=connection_id,
             policy_version_id=policy_version_id,
+            use_current_policy=True,
         )
         if execution_location == "desktop":
             # 桌面任务由节点本地用户逐次确认，无需云端审批记录。
@@ -1134,6 +1135,7 @@ class ToolRuntimeService:
                 execution_location="mcp_remote",
                 run_id=run_id,
                 spec=mcp_spec,
+                use_current_policy=True,
             )
             execution = ToolExecution(
                 user_id=user_id,
@@ -1388,6 +1390,7 @@ class ToolRuntimeService:
         node_id: uuid.UUID | None = None,
         versions: dict[str, int] | None = None,
         spec: ToolSpec | None = None,
+        use_current_policy: bool = False,
     ) -> policy_service.EffectivePolicy:
         """统一拒绝开关与不可审批的策略禁令，覆盖手动、恢复及节点投递。"""
         user = await db.get(User, user_id)
@@ -1413,16 +1416,36 @@ class ToolRuntimeService:
             )
             raise ToolRuntimeError(code)
         try:
+            run: AgentRun | None = None
             if run_id is not None:
                 run = await db.get(AgentRun, run_id)
                 if run is None or run.user_id != user_id or run.tenant_id != tenant_id:
                     raise ValueError("POLICY_RUN_INVALID")
+                if use_current_policy and run.status in {
+                    AgentRunStatus.succeeded,
+                    AgentRunStatus.failed,
+                    AgentRunStatus.cancelled,
+                }:
+                    raise ValueError("TOOL_RUN_NOT_EXECUTABLE")
+            if versions is not None:
+                policy = await policy_service.resolve_versions(
+                    db, versions, tenant_id, user_id, run.assistant_id if run else None
+                )
+            elif run is not None and not use_current_policy:
                 policy = await policy_service.for_run(db, run)
-            elif versions is not None:
-                policy = await policy_service.resolve_versions(db, versions, tenant_id, user_id)
             else:
-                policy = await policy_service.resolve(db, tenant_id, user_id)
+                policy = await policy_service.resolve(
+                    db, tenant_id, user_id, run.assistant_id if run else None
+                )
         except ValueError as error:
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=str(error),
+            )
             raise ToolRuntimeError(str(error)) from error
         spec = spec or self.registry.get_spec(tool_name)
         allowed, code = policy_service.tool_decision(spec, policy, arguments, execution_location)
@@ -1453,6 +1476,7 @@ class ToolRuntimeService:
         idempotency_key: str | None = None,
         connection_id: uuid.UUID | None = None,
         policy_version_id: int | None = None,
+        use_current_policy: bool = False,
     ) -> ToolExecution:
         """校验工具并创建 queued 审计记录；不执行未授权的位置。"""
 
@@ -1476,11 +1500,20 @@ class ToolRuntimeService:
             execution_location=execution_location,
             run_id=run_id,
             node_id=node_id,
+            use_current_policy=use_current_policy,
         )
         if (
             policy_version_id is not None
             and policy_version_id not in policy.source_version_ids.values()
         ):
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=await db.get(User, user_id),
+                subject_type="tool",
+                subject_id=tool_name,
+                code="POLICY_VERSION_INVALID",
+            )
             raise ToolRuntimeError("POLICY_VERSION_INVALID")
         node: ExecutionNode | None = None
         if execution_location == "desktop":
