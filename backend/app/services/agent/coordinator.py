@@ -222,6 +222,7 @@ class AgentCoordinator:
             try:
                 self._effective_policy = await governance_policy.for_run(db, run)
             except ValueError as error:
+                await self._record_runtime_denial(run, db, "policy_denied", str(error))
                 return self._failure(run, AgentErrorCode.RUN_NOT_EXECUTABLE, str(error))
             if run.model_prices is None:
                 run.model_prices = await model_registry_service.price_for(
@@ -285,6 +286,24 @@ class AgentCoordinator:
                 "input_bound_unknown", "模型输入计费上界不可验证"
             )
         return bound
+
+    @staticmethod
+    async def _record_runtime_denial(
+        run: AgentRun,
+        db: AsyncSession | None,
+        kind: str,
+        code: str,
+    ) -> None:
+        """运行硬限和策略拒绝共用持久证据入口，内存测试无需数据库。"""
+        if db is not None:
+            await flag_service.record_denial(
+                db,
+                kind=kind,
+                user=await db.get(User, run.user_id),
+                subject_type="run",
+                subject_id=str(run.id),
+                code=code,
+            )
 
     async def _runtime_boundary(self, run: AgentRun, db: AsyncSession) -> CoordinatorResult | None:
         """每次模型或工具动作前重新检查暂停及模型熔断。"""
@@ -402,6 +421,7 @@ class AgentCoordinator:
         run.estimated_cost_usd = run.estimated_cost_usd or Decimal("0")
         run.estimated_cost_cny = run.estimated_cost_cny or Decimal("0")
         if max_steps <= 0:
+            await self._record_runtime_denial(run, db, "budget_exceeded", "max_steps")
             return self._failure(run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽")
         run.status = AgentRunStatus.running
         await self._emit(run, "run_started", {"model": run.model, "max_steps": max_steps})
@@ -444,10 +464,12 @@ class AgentCoordinator:
                 return self._finish(run, AgentRunStatus.cancelled, AgentErrorCode.AGENT_CANCELLED)
             budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
+                await self._record_runtime_denial(run, db, "budget_exceeded", budget_error.value)
                 return self._finish(
                     run, AgentRunStatus.waiting_budget, budget_error, "Agent 预算已耗尽"
                 )
             if run.current_step >= max_steps:
+                await self._record_runtime_denial(run, db, "budget_exceeded", "max_steps")
                 return self._failure(
                     run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽"
                 )
@@ -472,14 +494,7 @@ class AgentCoordinator:
                         return CoordinatorResult(
                             status=run.status, error_code=AgentErrorCode.RUN_NOT_EXECUTABLE
                         )
-                    await flag_service.record_denial(
-                        db,
-                        kind="budget_exceeded",
-                        user=user,
-                        subject_type="run",
-                        subject_id=str(run.id),
-                        code=error.scope,
-                    )
+                    await self._record_runtime_denial(run, db, "budget_exceeded", error.scope)
                     return self._finish(
                         run,
                         AgentRunStatus.waiting_budget,
@@ -547,6 +562,7 @@ class AgentCoordinator:
                         reasoning_tokens=usage.reasoning_tokens,
                     )
                 except budget_service.BudgetExceededError as error:
+                    await self._record_runtime_denial(run, db, "budget_exceeded", error.scope)
                     return self._finish(
                         run,
                         AgentRunStatus.waiting_budget,
@@ -598,6 +614,7 @@ class AgentCoordinator:
                 ) + cost_service.estimate_cny(self._prices, round_input, round_output)
             budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
+                await self._record_runtime_denial(run, db, "budget_exceeded", budget_error.value)
                 return self._finish(
                     run, AgentRunStatus.waiting_budget, budget_error, "Agent 预算已耗尽"
                 )
@@ -663,6 +680,7 @@ class AgentCoordinator:
                         run, AgentErrorCode.AGENT_LOOP_DETECTED, "检测到重复工具调用"
                     )
                 if run.current_step >= max_steps:
+                    await self._record_runtime_denial(run, db, "budget_exceeded", "max_steps")
                     return self._failure(
                         run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽"
                     )
