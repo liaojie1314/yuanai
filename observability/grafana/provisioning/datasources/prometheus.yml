@@ -1,0 +1,11 @@
+# Grafana 数据源 provisioning：Prometheus（Phase 8 可观测栈）
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

@@ -226,6 +226,9 @@ class Settings(BaseSettings):
     agent_default_max_duration_seconds: int = 900
     # 同一 Run 恢复重投的最大次数，超过后置 failed 并推入 DLQ，禁止自动重放。
     agent_max_reenqueue: int = 3
+    # 写接口限流（每用户每分钟）：聊天流发送 / Agent Run 创建
+    chat_send_limit_per_minute: int = 30
+    agent_run_create_limit_per_minute: int = 10
 
     # ── 可观测性────────────────────────────────
     # OTel Collector 的 OTLP/HTTP 接收地址（如 http://127.0.0.1:4318）；

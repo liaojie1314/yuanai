@@ -30,6 +30,7 @@ class ModelConfig(Base):
     display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # 关闭后新请求拒绝 MODEL_DISABLED；运行中请求按既有策略收尾
     enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
+    data_region: Mapped[str | None] = mapped_column(String(64), nullable=True)
     daily_token_limit: Mapped[int | None] = mapped_column(nullable=True)
     # 灰度白名单（UUID 字符串列表）；两者皆空 = 全量
     gray_tenant_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)

@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.core.redis import redis_client
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
 from app.models.user import User
-from app.schemas.auth import AuthResponse
+from app.schemas.auth import AuthResult
 from app.schemas.qr_login import (
     QRLoginCreateRequest,
     QRLoginCreateResponse,
@@ -208,8 +208,8 @@ async def get_target_status(
     )
 
 
-async def exchange_challenge(*, request: QRLoginExchangeRequest, db: AsyncSession) -> AuthResponse:
-    """消费目标端授权码并签发普通 access/refresh 会话。"""
+async def exchange_challenge(*, request: QRLoginExchangeRequest, db: AsyncSession) -> AuthResult:
+    """消费目标端授权码，由统一认证边界决定会话或 MFA 质询。"""
     stored = await _get_challenge_with_poll_secret(
         challenge=request.challenge,
         poll_secret=request.poll_secret,

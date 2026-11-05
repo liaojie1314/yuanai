@@ -1,0 +1,34 @@
+"""运营后台 API 聚合包（phase-8 §4/§12）。
+
+每个子路由自带权限依赖；响应只含聚合值/哈希，不携带用户正文。
+"""
+
+from app.api.v1.admin import (
+    audit,
+    costs,
+    flags,
+    models,
+    nodes,
+    overview,
+    queues,
+    safety,
+    system,
+    tenants,
+    users,
+)
+
+ALL_ROUTERS = (
+    overview.router,
+    users.router,
+    tenants.router,
+    models.router,
+    costs.router,
+    queues.router,
+    safety.router,
+    audit.router,
+    flags.router,
+    nodes.router,
+    system.router,
+)
+
+__all__ = ["ALL_ROUTERS"]

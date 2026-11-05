@@ -77,6 +77,8 @@ async def test_fallback_used_when_compatible_and_recorded(
     )
     await db.commit()
 
+    db.add(ModelConfig(model_key="deepseek-v4-pro", data_region="local"))
+    await db.commit()
     actual, reason = await model_registry_service.resolve_model(db, "deepseek-v4-flash", test_user)
     assert actual == "deepseek-v4-pro"
     assert reason is not None and "MODEL_DISABLED" in reason

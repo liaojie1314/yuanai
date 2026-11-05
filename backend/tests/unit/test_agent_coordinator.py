@@ -199,7 +199,7 @@ async def test_coordinator_stops_when_token_budget_is_exhausted() -> None:
     result = await coordinator.run(run)
 
     assert result.error_code is AgentErrorCode.AGENT_TOKEN_BUDGET_EXCEEDED
-    assert run.status is AgentRunStatus.failed
+    assert run.status is AgentRunStatus.waiting_budget
     assert len(model.calls) == 1
 
 

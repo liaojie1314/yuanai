@@ -155,6 +155,7 @@ async def test_waiting_budget_release_after_window_reset(
     from app.workers import recovery_worker as module
 
     run = await _run_row(db, test_user, status=AgentRunStatus.waiting_budget)
+    run.model_prices = {"input": 1.0, "output": 2.0}
     db.add(UserBudget(user_id=str(test_user.id), daily_cost_cny_limit=Decimal("100")))
     await db.commit()
 

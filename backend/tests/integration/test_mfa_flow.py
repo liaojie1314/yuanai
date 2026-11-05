@@ -1,6 +1,6 @@
 """TOTP MFA 全流程：绑定、两步登录、防重放、恢复码、管理员强制。"""
 
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 
 import pyotp
 import pytest
@@ -16,6 +16,18 @@ class _FakeRedis:
 
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
+
+    async def eval(self, script: str, count: int, key: str, value: int | None = None) -> int:
+        """单个事件循环步骤内原子比较并推进时间片。"""
+        if "INCR" in script:
+            attempts = int(self.values.get(key, "0")) + 1
+            self.values[key] = str(attempts)
+            return attempts
+        assert value is not None
+        if key in self.values and int(self.values[key]) >= value:
+            return 0
+        self.values[key] = str(value)
+        return 1
 
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
@@ -65,6 +77,7 @@ async def _enroll(client: AsyncClient, headers: dict[str, str]) -> tuple[str, li
         json={"mfaToken": "unused", "code": code},
     )
     assert enabled.status_code == 200, enabled.text
+    headers["Authorization"] = f"Bearer {enabled.json()['auth']['access_token']}"
     return secret, enabled.json()["recoveryCodes"]
 
 
@@ -88,7 +101,10 @@ async def test_enroll_then_two_step_login(
 
     challenge = await client.post(
         "/api/v1/auth/mfa/challenge",
-        json={"mfaToken": body["mfaToken"], "code": pyotp.TOTP(secret).now()},
+        json={
+            "mfaToken": body["mfaToken"],
+            "code": pyotp.TOTP(secret).at(datetime.now(UTC) + timedelta(seconds=30)),
+        },
     )
     assert challenge.status_code == 200, challenge.text
     assert "access_token" in challenge.json()
@@ -102,7 +118,7 @@ async def test_replay_same_code_rejected(
         "/api/v1/auth/login", json={"email": test_user.email, "password": "Test1234!"}
     )
     token = login.json()["mfaToken"]
-    code = pyotp.TOTP(secret).now()
+    code = pyotp.TOTP(secret).at(datetime.now(UTC) + timedelta(seconds=30))
     first = await client.post("/api/v1/auth/mfa/challenge", json={"mfaToken": token, "code": code})
     assert first.status_code == 200
 
@@ -149,14 +165,18 @@ async def test_admin_without_mfa_blocked_until_enrolled(
 ) -> None:
     admin_user.mfa_enabled = False
     await db.commit()
-    blocked = await client.get("/api/v1/admin/agent-runs", headers=admin_auth_headers)
+    blocked = await client.get("/api/v1/auth/me", headers=admin_auth_headers)
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["code"] == "MFA_ENROLLMENT_REQUIRED"
 
-    # 重新登录获取新 token（enroll 后旧 token 已含 mfa_enabled=False 快照？不——
-    # get_current_user 每次查库，直接用原 token 即可）
-    await _enroll(client, admin_auth_headers)
-    ok = await client.get("/api/v1/admin/agent-runs", headers=admin_auth_headers)
+    login = await client.post(
+        "/api/v1/auth/login", json={"email": admin_user.email, "password": "Test1234!"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['mfaToken']}"}
+    await _enroll(client, headers)
+    stale = await client.get("/api/v1/auth/me", headers=admin_auth_headers)
+    assert stale.status_code == 401
+    ok = await client.get("/api/v1/auth/me", headers=headers)
     assert ok.status_code == 200
 
 
@@ -167,7 +187,14 @@ async def test_admin_login_requires_two_step_after_enroll(
     admin_auth_headers: dict[str, str],
     mfa_redis: _FakeRedis,
 ) -> None:
-    secret, _ = await _enroll(client, admin_auth_headers)
+    admin_user.mfa_enabled = False
+    admin_user.mfa_secret_ref = None
+    await db.commit()
+    login = await client.post(
+        "/api/v1/auth/login", json={"email": admin_user.email, "password": "Test1234!"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['mfaToken']}"}
+    secret, _ = await _enroll(client, headers)
     login = await client.post(
         "/api/v1/auth/login", json={"email": admin_user.email, "password": "Test1234!"}
     )
@@ -175,7 +202,10 @@ async def test_admin_login_requires_two_step_after_enroll(
     assert body.get("mfaRequired") is True
     challenge = await client.post(
         "/api/v1/auth/mfa/challenge",
-        json={"mfaToken": body["mfaToken"], "code": pyotp.TOTP(secret).now()},
+        json={
+            "mfaToken": body["mfaToken"],
+            "code": pyotp.TOTP(secret).at(datetime.now(UTC) + timedelta(seconds=30)),
+        },
     )
     assert challenge.status_code == 200
 
@@ -199,6 +229,3 @@ async def test_wrong_totp_rejected(
     )
     assert bad.status_code == 401
     assert bad.json()["detail"]["code"] == "MFA_CODE_INVALID"
-
-
-_ = SimpleNamespace

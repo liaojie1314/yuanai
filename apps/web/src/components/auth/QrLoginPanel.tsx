@@ -5,10 +5,11 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import {
   createQrLoginChallenge,
-  exchangeQrLoginChallenge,
+  exchangeQrLoginWithMfa,
+  isMfaRequired,
   getQrLoginStatus,
 } from '@yuanai/core/api'
-import type { QrLoginChallenge } from '@yuanai/types'
+import type { MfaRequiredResponse, QrLoginChallenge } from '@yuanai/types'
 import { useAuthStore } from '@yuanai/core/stores'
 import { useTranslations } from '@/i18n/client'
 
@@ -19,6 +20,7 @@ interface QrLoginPanelProps {
   deviceName: string
   onBack(): void
   onAuthenticated(): void
+  onMfaRequired?(pending: MfaRequiredResponse): void
 }
 
 /**
@@ -29,6 +31,7 @@ export function QrLoginPanel({
   deviceName,
   onBack,
   onAuthenticated,
+  onMfaRequired,
 }: QrLoginPanelProps): JSX.Element {
   const t = useTranslations('auth')
   const setAuth = useAuthStore((state) => state.setAuth)
@@ -87,8 +90,10 @@ export function QrLoginPanel({
     const pollStatus = async (): Promise<void> => {
       if (polling || exchangeStarted.current) return
       polling = true
+      const version = requestVersion.current
       try {
         const result = await getQrLoginStatus(challenge.challenge, challenge.pollSecret)
+        if (version !== requestVersion.current) return
         if (result.status === 'pending') return
         if (result.status === 'denied' || result.status === 'consumed') {
           setState('denied')
@@ -104,15 +109,24 @@ export function QrLoginPanel({
         }
         exchangeStarted.current = true
         setState('exchanging')
-        const response = await exchangeQrLoginChallenge({
+        const response = await exchangeQrLoginWithMfa({
           challenge: challenge.challenge,
           pollSecret: challenge.pollSecret,
           authorizationCode: result.authorizationCode,
         })
+        if (version !== requestVersion.current) return
+        if (isMfaRequired(response)) {
+          if (onMfaRequired) onMfaRequired(response)
+          else setState('error')
+          return
+        }
         setAuth(response.user, response.access_token, response.refresh_token, true)
         onAuthenticated()
       } catch {
-        if (!exchangeStarted.current) setState('error')
+        if (version === requestVersion.current) {
+          exchangeStarted.current = false
+          setState('error')
+        }
       } finally {
         polling = false
       }
@@ -120,7 +134,7 @@ export function QrLoginPanel({
     const pollAfterMs = Math.min(Math.max(challenge.pollAfterMs, 250), 10_000)
     const timer = window.setInterval(() => void pollStatus(), pollAfterMs)
     return () => window.clearInterval(timer)
-  }, [challenge, onAuthenticated, setAuth, state])
+  }, [challenge, onAuthenticated, onMfaRequired, setAuth, state])
 
   function handleBack(): void {
     requestVersion.current += 1

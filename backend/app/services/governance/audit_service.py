@@ -28,6 +28,8 @@ def canonical_fields(
     prev_hash: str,
     action: str,
     actor_user_id: str | None,
+    actor_role: str | None = None,
+    hash_version: int = 2,
     tenant_id: str | None,
     resource_type: str = "",
     resource_id: str | None = None,
@@ -37,7 +39,7 @@ def canonical_fields(
 ) -> dict[str, Any]:
     """返回参与哈希计算的字段（键序无关，verify_chain 重算不漂移）。"""
 
-    return {
+    fields: dict[str, Any] = {
         "action": action,
         "actor_user_id": actor_user_id,
         "tenant_id": tenant_id,
@@ -48,6 +50,10 @@ def canonical_fields(
         "occurred_at": occurred_at,
         "prev_hash": prev_hash,
     }
+    if hash_version >= 2:
+        fields["actor_role"] = actor_role
+        fields["hash_version"] = hash_version
+    return fields
 
 
 def hash_event(fields: dict[str, Any]) -> str:
@@ -92,6 +98,7 @@ async def record(
         prev_hash=prev_hash,
         action=action,
         actor_user_id=str(effective_actor_id) if effective_actor_id is not None else None,
+        actor_role=actor.role if actor is not None else actor_role,
         tenant_id=str(effective_tenant_id) if effective_tenant_id is not None else None,
         resource_type=resource_type,
         resource_id=resource_id,
@@ -111,10 +118,14 @@ async def record(
             outcome=outcome_value,
             detail=detail,
             prev_hash=prev_hash,
+            hash_version=2,
             hash=hash_event(fields),
         )
     )
     await db.flush()
+    from app.core.metrics import GOV_AUDIT_EVENTS_TOTAL
+
+    GOV_AUDIT_EVENTS_TOTAL.inc(action=action, outcome=outcome_value)
 
 
 async def verify_chain(db: AsyncSession, limit: int | None = None) -> bool:
@@ -130,6 +141,8 @@ async def verify_chain(db: AsyncSession, limit: int | None = None) -> bool:
             prev_hash=row.prev_hash,
             action=row.action,
             actor_user_id=str(row.actor_user_id) if row.actor_user_id is not None else None,
+            actor_role=row.actor_role,
+            hash_version=row.hash_version,
             tenant_id=str(row.tenant_id) if row.tenant_id is not None else None,
             resource_type=row.resource_type,
             resource_id=row.resource_id,

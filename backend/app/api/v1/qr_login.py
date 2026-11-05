@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 
 from app.api.deps import DB, CurrentUser
-from app.schemas.auth import AuthResponse
+from app.schemas.auth import AuthResult
 from app.schemas.qr_login import (
     QRLoginCreateRequest,
     QRLoginCreateResponse,
@@ -13,7 +13,7 @@ from app.schemas.qr_login import (
     QRLoginInspectResponse,
     QRLoginStatusResponse,
 )
-from app.services import qr_login_service
+from app.services import auth_service, qr_login_service
 from app.services.qr_login_service import QRLoginServiceError
 
 router = APIRouter(prefix="/auth/qr-login", tags=["qr-login"])
@@ -95,10 +95,14 @@ async def get_qr_login_status(
         raise _error_to_http(error) from error
 
 
-@router.post("/exchange", response_model=AuthResponse)
-async def exchange_qr_login_challenge(req: QRLoginExchangeRequest, db: DB) -> AuthResponse:
+@router.post("/exchange", response_model=AuthResult)
+async def exchange_qr_login_challenge(req: QRLoginExchangeRequest, db: DB) -> AuthResult:
     """用挑战、轮询 secret 和一次性授权码换取常规登录会话。"""
     try:
         return await qr_login_service.exchange_challenge(request=req, db=db)
     except QRLoginServiceError as error:
         raise _error_to_http(error) from error
+    except auth_service.AuthError as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error

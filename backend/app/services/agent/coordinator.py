@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -32,9 +33,9 @@ from app.models.agent_run import (
     AgentStepStatus,
 )
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel
+from app.models.budget import UserBudget
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
-from app.models.safety_event import SafetySeverity
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
 from app.models.user import User
 from app.observability.tracing import (
@@ -69,9 +70,14 @@ from app.services.ai_service import (
     UsageDelta,
     maybe_embed_text,
 )
-from app.services.governance import cost_service, model_registry_service
+from app.services.governance import (
+    budget_service,
+    cost_service,
+    flag_service,
+    model_registry_service,
+)
 from app.services.governance import policy_service as governance_policy
-from app.services.governance.flag_service import is_tool_disabled, record_safety_event
+from app.services.governance.flag_service import is_tool_disabled
 from app.services.knowledge_service import search_accessible_knowledge
 from app.services.memory_retrieval import (
     search_active_memories,
@@ -112,6 +118,7 @@ class ModelStream(Protocol):
         tools: list[dict[str, object]],
         *,
         enable_thinking: bool = False,
+        max_output_tokens: int | None = None,
     ) -> AsyncGenerator[ModelEvent, None]: ...
 
 
@@ -171,6 +178,8 @@ class AgentCoordinator:
         self._context_builder = context_builder or AgentContextBuilder(self._policy)
         self._event_store = event_store
         self._budget = budget or CoordinatorBudget()
+        self._enforce_budget = budget is not None or model_stream is None
+        self._reserved_call = False
         self._prices: dict[str, float | None] | None = None
         self._effective_policy: governance_policy.EffectivePolicy | None = None
         self._max_model_retries = max_model_retries
@@ -198,13 +207,29 @@ class AgentCoordinator:
         """运行一次 bounded loop，并记录本次片段的运行指标。"""
 
         started = time.monotonic()
+        self._elapsed_before = (
+            max(0.0, (datetime.now(UTC) - run.started_at).total_seconds())
+            if run.started_at
+            else 0.0
+        )
+        if run.started_at is None:
+            run.started_at = datetime.now(UTC)
         tokens_before = (run.input_tokens or 0, run.output_tokens or 0)
         cost_before = run.estimated_cost_cny or Decimal("0")
         if db is not None:
-            self._prices = await model_registry_service.price_for(db, run.model)
-            # 解析策略供 Step 判定；版本钉住在 Run 创建时完成（api/v1/agent.py）
-            self._effective_policy = await governance_policy.resolve(
-                db, run.tenant_id, run.user_id, run.assistant_id
+            try:
+                self._effective_policy = await governance_policy.for_run(db, run)
+            except ValueError as error:
+                return self._failure(run, AgentErrorCode.RUN_NOT_EXECUTABLE, str(error))
+            if run.model_prices is None:
+                run.model_prices = await model_registry_service.price_for(
+                    db, run.model, at=run.created_at
+                ) or await model_registry_service.price_for(db, run.model)
+            self._prices = run.model_prices
+            self._enforce_budget = (
+                self._enforce_budget
+                or bool(self._effective_policy.rules.get("budgets"))
+                or await db.get(UserBudget, str(run.user_id)) is not None
             )
         else:
             self._prices = None
@@ -240,6 +265,54 @@ class AgentCoordinator:
             cost_before=cost_before,
         )
         return result
+
+    @staticmethod
+    def _input_token_bound(model: str, messages: list[dict[str, object]]) -> int:
+        """按代码目录的最大上下文保守预留，未知或非文本计费不得推测上界。"""
+        spec = model_registry_service.code_catalog(model)
+        bound = spec.get("context_length") if spec else None
+        if (
+            type(bound) is not int
+            or bound <= 0
+            or any(
+                message.get("content") is not None and not isinstance(message.get("content"), str)
+                for message in messages
+            )
+        ):
+            raise budget_service.BudgetExceededError(
+                "input_bound_unknown", "模型输入计费上界不可验证"
+            )
+        return bound
+
+    async def _runtime_boundary(self, run: AgentRun, db: AsyncSession) -> CoordinatorResult | None:
+        """每次模型或工具动作前重新检查暂停及模型熔断。"""
+        user = await db.get(User, run.user_id)
+        if user is None:
+            return self._failure(run, AgentErrorCode.RUN_NOT_EXECUTABLE, "用户不存在")
+        if await flag_service.agent_paused(db, user):
+            await flag_service.record_denial(
+                db,
+                kind="kill_switch",
+                user=user,
+                subject_type="run",
+                subject_id=str(run.id),
+                code="AGENT_PAUSED",
+            )
+            return self._finish(run, AgentRunStatus.waiting_input, error_message="AGENT_PAUSED")
+        try:
+            await model_registry_service.check_model_available(db, run.model, user)
+            await model_registry_service.check_region(db, run.model, self._effective_policy)
+        except model_registry_service.ModelGovernanceError as error:
+            await flag_service.record_denial(
+                db,
+                kind="kill_switch",
+                user=user,
+                subject_type="model",
+                subject_id=run.model,
+                code=error.code,
+            )
+            return self._finish(run, AgentRunStatus.waiting_input, error_message=error.code)
+        return None
 
     def _pinned_policy_version(self) -> int | None:
         """取钉住策略里最具体层级的版本号；无策略返回 None。"""
@@ -303,6 +376,24 @@ class AgentCoordinator:
             return self._finish(run, AgentRunStatus.cancelled, AgentErrorCode.AGENT_CANCELLED)
 
         max_steps = min(run.max_steps or DEFAULT_MAX_STEPS, HARD_MAX_STEPS)
+        limits = (
+            (self._effective_policy.rules.get("limits") or {}) if self._effective_policy else {}
+        )
+        if limits.get("max_steps") is not None:
+            max_steps = min(max_steps, limits["max_steps"])
+        if limits.get("max_duration_seconds") is not None:
+            self._budget = CoordinatorBudget(
+                self._budget.max_tokens,
+                self._budget.max_cost_cny,
+                min(
+                    self._budget.max_duration_seconds or float("inf"),
+                    limits["max_duration_seconds"],
+                ),
+            )
+        if db is not None:
+            boundary = await self._runtime_boundary(run, db)
+            if boundary is not None:
+                return boundary
         run.current_step = run.current_step or 0
         run.input_tokens = run.input_tokens or 0
         run.output_tokens = run.output_tokens or 0
@@ -339,20 +430,57 @@ class AgentCoordinator:
         content = ""
         thinking = ""
         recent_calls: list[tuple[str, str]] = []
-        total_tokens = 0
+        total_tokens = run.input_tokens + run.output_tokens
         tool_calls_summary: list[dict[str, object]] = []
 
         while True:
+            if db is not None:
+                boundary = await self._runtime_boundary(run, db)
+                if boundary is not None:
+                    return boundary
             if await self._is_cancelled(cancellation):
                 return self._finish(run, AgentRunStatus.cancelled, AgentErrorCode.AGENT_CANCELLED)
             budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
-                return self._failure(run, budget_error, "Agent 预算已耗尽")
+                return self._finish(
+                    run, AgentRunStatus.waiting_budget, budget_error, "Agent 预算已耗尽"
+                )
             if run.current_step >= max_steps:
                 return self._failure(
                     run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽"
                 )
 
+            output_limit: int | None = None
+            if db is not None and self._enforce_budget:
+                user = await db.get(User, run.user_id)
+                if user is None:
+                    return self._failure(run, AgentErrorCode.RUN_NOT_EXECUTABLE, "用户不存在")
+                try:
+                    output_limit = await budget_service.reserve_model_call(
+                        db,
+                        user,
+                        run,
+                        input_bound=self._input_token_bound(run.model, messages),
+                        policy=self._effective_policy,
+                        max_tokens=self._budget.max_tokens,
+                        max_cost_cny=self._budget.max_cost_cny,
+                    )
+                except budget_service.BudgetExceededError as error:
+                    await flag_service.record_denial(
+                        db,
+                        kind="budget_exceeded",
+                        user=user,
+                        subject_type="run",
+                        subject_id=str(run.id),
+                        code=error.scope,
+                    )
+                    return self._finish(
+                        run,
+                        AgentRunStatus.waiting_budget,
+                        AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED,
+                        str(error),
+                    )
+            self._reserved_call = output_limit is not None
             run.current_step += 1
             self._add_step(run, AgentStepKind.model, {"message_count": len(messages)})
             await self._emit(run, "step_started", {"sequence": run.current_step, "kind": "model"})
@@ -366,9 +494,28 @@ class AgentCoordinator:
                         tools,
                         cancellation=cancellation,
                         enable_thinking=enable_thinking,
+                        max_output_tokens=output_limit,
                     )
             except AgentCoordinatorError as error:
                 return self._finish(run, AgentRunStatus.cancelled, error.code, error.message)
+            usages = [event for event in events if isinstance(event, UsageDelta)]
+            if db is not None and self._reserved_call:
+                assert user is not None
+                if usages:
+                    await budget_service.settle_model_call(
+                        db,
+                        user,
+                        run,
+                        input_tokens=sum(event.input_tokens for event in usages),
+                        output_tokens=sum(event.output_tokens for event in usages),
+                    )
+                else:
+                    return self._finish(
+                        run,
+                        AgentRunStatus.waiting_budget,
+                        AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED,
+                        "供应商用量未确认，保留预算预留",
+                    )
             if not events:
                 return self._failure(run, AgentErrorCode.MODEL_FAILED, "模型未返回事件")
             pending: dict[str, _PendingToolCall] = {}
@@ -377,6 +524,7 @@ class AgentCoordinator:
             round_tokens = 0
             round_input = 0
             round_output = 0
+            model_failure: ModelFailed | None = None
             for event in events:
                 if isinstance(event, ContentDelta):
                     round_content += event.token
@@ -386,8 +534,9 @@ class AgentCoordinator:
                     round_tokens += event.total_tokens
                     round_input += event.input_tokens
                     round_output += event.output_tokens
-                    run.input_tokens += event.input_tokens
-                    run.output_tokens += event.output_tokens
+                    if not self._reserved_call:
+                        run.input_tokens += event.input_tokens
+                        run.output_tokens += event.output_tokens
                 elif isinstance(event, ToolCallStart):
                     pending[event.tool_call_id] = _PendingToolCall(event.tool_call_id, event.name)
                 elif isinstance(event, ToolCallArgumentsDelta):
@@ -404,16 +553,21 @@ class AgentCoordinator:
                     if call is not None:
                         call.ended = True
                 elif isinstance(event, ModelFailed):
-                    if event.retryable:
-                        return self._failure(run, AgentErrorCode.MODEL_FAILED, event.message)
-                    return self._failure(run, self._model_error_code(event.code), event.message)
+                    model_failure = event
             total_tokens += round_tokens
-            run.estimated_cost_cny = (
-                run.estimated_cost_cny or Decimal("0")
-            ) + cost_service.estimate_cny(self._prices, round_input, round_output)
+            if not self._reserved_call:
+                run.estimated_cost_cny = (
+                    run.estimated_cost_cny or Decimal("0")
+                ) + cost_service.estimate_cny(self._prices, round_input, round_output)
             budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
             if budget_error is not None:
-                return self._failure(run, budget_error, "Agent 预算已耗尽")
+                return self._finish(
+                    run, AgentRunStatus.waiting_budget, budget_error, "Agent 预算已耗尽"
+                )
+            if model_failure is not None:
+                return self._failure(
+                    run, self._model_error_code(model_failure.code), model_failure.message
+                )
             if round_content:
                 content += round_content
             if round_thinking:
@@ -446,6 +600,10 @@ class AgentCoordinator:
                 }
             )
             for call in pending.values():
+                if db is not None:
+                    boundary = await self._runtime_boundary(run, db)
+                    if boundary is not None:
+                        return boundary
                 try:
                     arguments = json.loads(call.arguments)
                 except (TypeError, ValueError, json.JSONDecodeError) as error:
@@ -475,15 +633,13 @@ class AgentCoordinator:
                 if db is not None:
                     user = await db.get(User, run.user_id)
                     if await is_tool_disabled(db, call.name, user):
-                        await record_safety_event(
+                        await flag_service.record_denial(
                             db,
                             kind="kill_switch",
-                            severity=SafetySeverity.warning,
-                            user_id=run.user_id,
-                            tenant_id=run.tenant_id,
+                            user=user,
                             subject_type="tool",
                             subject_id=call.name,
-                            detail={"run_id": str(run.id), "tool": call.name},
+                            code="TOOL_KILLED",
                         )
                         return self._failure(
                             run, AgentErrorCode.TOOL_KILLED, f"工具 {call.name} 已被熔断"
@@ -549,7 +705,7 @@ class AgentCoordinator:
                 ):
                     if self._effective_policy is not None:
                         allowed, deny_code = governance_policy.tool_decision(
-                            spec, self._effective_policy
+                            spec, self._effective_policy, arguments, execution_location
                         )
                         if not allowed:
                             decision = PolicyDecision(False, deny_code or "TOOL_DENIED")
@@ -558,6 +714,19 @@ class AgentCoordinator:
                     else:
                         decision = self._policy.decide(spec)
                 if not decision.allowed:
+                    if decision.reason != "TOOL_APPROVAL_REQUIRED":
+                        if db is not None:
+                            await flag_service.record_denial(
+                                db,
+                                kind="policy_denied",
+                                user=await db.get(User, run.user_id),
+                                subject_type="tool",
+                                subject_id=call.name,
+                                code=decision.reason or "TOOL_DENIED",
+                            )
+                        return self._failure(
+                            run, AgentErrorCode.TOOL_FAILED, decision.reason or "TOOL_DENIED"
+                        )
                     if approval_id is None:
                         with self._tracer.start_as_current_span(
                             SPAN_APPROVAL_WAIT,
@@ -664,7 +833,15 @@ class AgentCoordinator:
                                 self._tool_registry.execute(
                                     call.name,
                                     arguments,
-                                    context=ToolContext(user_id=run.user_id, db=db),
+                                    context=ToolContext(
+                                        user_id=run.user_id,
+                                        db=db,
+                                        allowed_domains=self._effective_policy.rules.get(
+                                            "allowed_domains"
+                                        )
+                                        if self._effective_policy
+                                        else None,
+                                    ),
                                 ),
                                 timeout=timeout,
                             )
@@ -784,30 +961,41 @@ class AgentCoordinator:
         *,
         cancellation: asyncio.Event | Callable[[], Awaitable[bool]] | None,
         enable_thinking: bool,
+        max_output_tokens: int | None = None,
     ) -> list[ModelEvent]:
         """在 60 秒单次调用边界内收集一轮模型事件。"""
 
-        for attempt in range(self._max_model_retries + 1):
+        for attempt in range((0 if max_output_tokens is not None else self._max_model_retries) + 1):
             if await self._is_cancelled(cancellation):
                 raise AgentCoordinatorError(AgentErrorCode.AGENT_CANCELLED)
             events: list[ModelEvent] = []
             try:
                 async with asyncio.timeout(self._model_timeout_seconds):
-                    async for event in self._model_stream(
-                        model, messages, tools, enable_thinking=enable_thinking
-                    ):
+                    stream = (
+                        self._model_stream(model, messages, tools, enable_thinking=enable_thinking)
+                        if max_output_tokens is None
+                        else self._model_stream(
+                            model,
+                            messages,
+                            tools,
+                            enable_thinking=enable_thinking,
+                            max_output_tokens=max_output_tokens,
+                        )
+                    )
+                    async for event in stream:
                         events.append(event)
             except TimeoutError:
-                if attempt < self._max_model_retries and not events:
+                if max_output_tokens is None and attempt < self._max_model_retries and not events:
                     continue
-                return [ModelFailed(code="MODEL_TIMEOUT", message="模型调用超时")]
+                return [*events, ModelFailed(code="MODEL_TIMEOUT", message="模型调用超时")]
             except (OSError, RuntimeError, TypeError, ValueError):
-                if attempt < self._max_model_retries and not events:
+                if max_output_tokens is None and attempt < self._max_model_retries and not events:
                     continue
-                return [ModelFailed(code="MODEL_PROVIDER_ERROR", message="模型调用失败")]
+                return [*events, ModelFailed(code="MODEL_PROVIDER_ERROR", message="模型调用失败")]
             if (
                 events
                 and isinstance(events[-1], ModelFailed)
+                and max_output_tokens is None
                 and events[-1].retryable
                 and attempt < self._max_model_retries
             ):
@@ -893,7 +1081,8 @@ class AgentCoordinator:
             return AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED
         if (
             self._budget.max_duration_seconds is not None
-            and time.monotonic() - started >= self._budget.max_duration_seconds
+            and self._elapsed_before + time.monotonic() - started
+            >= self._budget.max_duration_seconds
         ):
             return AgentErrorCode.AGENT_TIME_BUDGET_EXCEEDED
         return None
@@ -903,7 +1092,10 @@ class AgentCoordinator:
 
         if self._budget.max_duration_seconds is None:
             return None
-        return max(0.0, self._budget.max_duration_seconds - (time.monotonic() - started))
+        return max(
+            0.0,
+            self._budget.max_duration_seconds - self._elapsed_before - (time.monotonic() - started),
+        )
 
     @staticmethod
     async def _is_cancelled(

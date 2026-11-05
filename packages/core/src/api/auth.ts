@@ -1,10 +1,110 @@
-import type { AuthResponse, User, UserStats } from '@yuanai/types'
+import type {
+  AuthResponse,
+  AuthResult,
+  MfaEnableResponse,
+  MfaRequiredResponse,
+  MfaSetupResponse,
+  User,
+  UserStats,
+} from '@yuanai/types'
 import { apiClient } from './client.js'
 
 /** 邮箱登录 */
 export async function login(email: string, password: string): Promise<AuthResponse> {
-  const res = await apiClient.post<AuthResponse>('/auth/login', { email, password })
+  return requireAuthResponse(await loginWithMfa(email, password))
+}
+
+/**
+ * 主认证成功但还需两步验证；旧客户端通过错误合同保持登录态安全。
+ * @param pending 用途受限的质询响应，凭据只能在内存使用
+ */
+export class MfaRequiredError extends Error {
+  readonly code = 'MFA_REQUIRED'
+  constructor(readonly pending: MfaRequiredResponse) {
+    super('Complete two-step verification in the web app.')
+    this.name = 'MfaRequiredError'
+  }
+}
+
+/**
+ * 区分用途受限的 MFA 响应与普通会话。
+ * @param response 后端认证响应
+ * @returns 是否需要先完成两步验证
+ */
+export function isMfaRequired(response: AuthResult): response is MfaRequiredResponse {
+  return 'mfaRequired' in response && response.mfaRequired
+}
+
+/**
+ * 保留旧三端 AuthResponse 合同，质询响应通过可处理错误返回。
+ * @param response 后端认证响应
+ * @returns 可安全写入登录状态的普通会话
+ */
+export function requireAuthResponse(response: AuthResult): AuthResponse {
+  if (isMfaRequired(response)) throw new MfaRequiredError(response)
+  return response
+}
+
+/**
+ * 邮箱密码认证，支持 Web 继续完成两步验证。
+ * @param email 邮箱
+ * @param password 密码
+ * @returns 普通会话或用途受限的 MFA 质询
+ */
+export async function loginWithMfa(email: string, password: string): Promise<AuthResult> {
+  const res = await apiClient.post<AuthResult>('/auth/login', { email, password })
   return res.data
+}
+
+/**
+ * 用 TOTP 或恢复码完成短时登录质询。
+ * @param mfaToken 主认证返回的短时令牌
+ * @param code 六位验证码或一次性恢复码
+ * @returns 经过 MFA 的正式会话
+ */
+export async function challengeMfa(mfaToken: string, code: string): Promise<AuthResponse> {
+  const res = await apiClient.post<AuthResponse>('/auth/mfa/challenge', { mfaToken, code })
+  return res.data
+}
+
+/**
+ * 获取首次绑定信息；已有会话使用默认认证头。
+ * @param enrollmentToken 首次管理员绑定的短时令牌，可省略
+ * @returns 只在内存展示的验证器密钥和 URI
+ */
+export async function setupMfa(enrollmentToken?: string): Promise<MfaSetupResponse> {
+  const res = await apiClient.post<MfaSetupResponse>(
+    '/auth/mfa/setup',
+    undefined,
+    enrollmentToken ? { headers: { Authorization: `Bearer ${enrollmentToken}` } } : undefined
+  )
+  return res.data
+}
+
+/**
+ * 验证首码并启用两步验证。
+ * @param code 验证器显示的六位验证码
+ * @param enrollmentToken 首次管理员绑定的短时令牌，可省略
+ * @returns 一次性恢复码和正式会话，恢复码不得持久化到登录 store
+ */
+export async function enableMfa(
+  code: string,
+  enrollmentToken?: string
+): Promise<MfaEnableResponse> {
+  const res = await apiClient.post<MfaEnableResponse>(
+    '/auth/mfa/verify',
+    { code },
+    enrollmentToken ? { headers: { Authorization: `Bearer ${enrollmentToken}` } } : undefined
+  )
+  return res.data
+}
+
+/**
+ * 用未使用的验证码关闭普通用户两步验证。
+ * @param code 验证器显示的六位验证码
+ */
+export async function disableMfa(code: string): Promise<void> {
+  await apiClient.delete('/auth/mfa', { data: { code } })
 }
 
 /** 注册新账号 */
@@ -14,13 +114,13 @@ export async function register(
   username: string,
   verifyCode: string
 ): Promise<AuthResponse> {
-  const res = await apiClient.post<AuthResponse>('/auth/register', {
+  const res = await apiClient.post<AuthResult>('/auth/register', {
     email,
     password,
     username,
     verifyCode,
   })
-  return res.data
+  return requireAuthResponse(res.data)
 }
 
 /** 邮箱验证码使用场景 */
@@ -49,8 +149,8 @@ export async function resetPassword(
  * @returns 包含用户与 access/refresh token 的认证响应
  */
 export async function exchangeDesktopOAuthCode(code: string): Promise<AuthResponse> {
-  const res = await apiClient.post<AuthResponse>('/auth/desktop/exchange', { code })
-  return res.data
+  const res = await apiClient.post<AuthResult>('/auth/desktop/exchange', { code })
+  return requireAuthResponse(res.data)
 }
 
 /**
@@ -62,8 +162,8 @@ export async function exchangeDesktopOAuthCode(code: string): Promise<AuthRespon
  * @returns 包含用户与 access/refresh token 的认证响应
  */
 export async function loginWithGoogleIdToken(idToken: string): Promise<AuthResponse> {
-  const res = await apiClient.post<AuthResponse>('/auth/google/native', { idToken })
-  return res.data
+  const res = await apiClient.post<AuthResult>('/auth/google/native', { idToken })
+  return requireAuthResponse(res.data)
 }
 
 /** 退出登录 */

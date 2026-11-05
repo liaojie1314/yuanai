@@ -50,7 +50,7 @@ os.environ.setdefault("LOCAL_UPLOADS_DIR", "./uploads-test")
 
 from app.core.config import settings  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
-from app.core.security import create_access_token, hash_password  # noqa: E402
+from app.core.security import create_access_token, hash_password, mfa_binding  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
 
@@ -75,7 +75,7 @@ _TRUNCATE_SQL = text(
     "agent_events, agent_steps, approval_requests, agent_runs, assistants, "
     "feature_flags, safety_events, audit_events, model_configs, model_prices, "
     "user_budgets, policy_versions, "
-    "tenants, users "
+    "break_glass_requests, tenants, users "
     "RESTART IDENTITY CASCADE"
 )
 
@@ -280,8 +280,11 @@ async def _user_with_role(db: AsyncSession, *, role: str, email: str, username: 
         username=username,
         hashed_password=hash_password("Test1234!"),
         role=role,
-        # 管理员角色的权限门要求已绑定 MFA；测试环境统一视为已绑定
+        # 权限测试显式持有合成绑定证明；真实 MFA 测试另外建立密文绑定。
         mfa_enabled=role in {"operator", "security_admin", "platform_admin"},
+        mfa_secret_ref="fixture-mfa-binding"
+        if role in {"operator", "security_admin", "platform_admin"}
+        else None,
     )
     db.add(user)
     await ensure_personal_tenant(db, user)
@@ -292,7 +295,8 @@ async def _user_with_role(db: AsyncSession, *, role: str, email: str, username: 
 
 def _headers_for(user: User) -> dict[str, str]:
     """为指定用户签发 access token 并组装 Authorization 头。"""
-    token = create_access_token(str(user.id))
+    proof = mfa_binding(user.mfa_secret_ref) if user.mfa_enabled and user.mfa_secret_ref else None
+    token = create_access_token(str(user.id), mfa=proof)
     return {"Authorization": f"Bearer {token}"}
 
 

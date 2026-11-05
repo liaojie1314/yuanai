@@ -12,12 +12,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.agent_run import AgentRun, AgentRunStatus
+from app.models.agent_run import AgentModelCall, AgentRun
 from app.models.automation import Automation, AutomationRun
 from app.models.budget import UserBudget
-from app.models.safety_event import SafetySeverity
+from app.models.model_config import ModelConfig
+from app.models.safety_event import SafetyEvent, SafetySeverity
 from app.models.user import User
-from app.services.governance.flag_service import record_safety_event
+from app.services.governance.flag_service import record_denial, record_safety_event
+from app.services.governance.policy_service import EffectivePolicy
 from app.services.push_service import send_to_user
 
 
@@ -42,41 +44,49 @@ async def effective_budgets(
     db: AsyncSession,
     user: User,
     automation: Automation | None = None,
+    *,
+    policy: EffectivePolicy | None = None,
+    run: AgentRun | None = None,
 ) -> tuple[int | None, Decimal | None, float]:
-    """合并三层预算（数值取 min）：平台默认 ∩ 用户 ∩ 自动化。
-
-    返回 (max_tokens, max_cost_cny, max_duration_seconds)；None 表示该维不限。
-    用户月度金额限对单次 Run 取保守上界（单 Run 不得超过月限本身）；
-    跨 Run 的月度总量由 check_budget_gate 在每次起跑时拦截。
-    """
-
-    budget = await db.get(UserBudget, str(user.id))
-    max_tokens: int | None = settings.agent_default_max_tokens
-    max_cost: Decimal | None = (
-        Decimal(str(settings.agent_default_max_cost_cny))
-        if settings.agent_default_max_cost_cny
-        else None
-    )
+    """返回配置、策略、单次及用户/自动化窗口剩余预算的交集。"""
+    budget = await db.get(UserBudget, str(user.id), populate_existing=True)
+    monthly = await window_spend(db, user.id, default_month_start())
+    daily = await window_spend(db, user.id, default_day_start())
+    spent_tokens = (run.input_tokens or 0) + (run.output_tokens or 0) if run else 0
+    spent_cost = (run.estimated_cost_cny or Decimal("0")) if run else Decimal("0")
+    tokens = [settings.agent_default_max_tokens - spent_tokens]
+    costs = [Decimal(str(settings.agent_default_max_cost_cny)) - spent_cost]
+    duration = float(settings.agent_default_max_duration_seconds)
+    rules = policy.rules if policy else {}
+    caps = rules.get("budgets") or {}
+    limits = rules.get("limits") or {}
+    if caps.get("max_tokens_per_run") is not None:
+        tokens.append(caps["max_tokens_per_run"] - spent_tokens)
+    if caps.get("max_cost_cny_per_run") is not None:
+        costs.append(Decimal(str(caps["max_cost_cny_per_run"])) - spent_cost)
+    if limits.get("max_duration_seconds") is not None:
+        duration = min(duration, float(limits["max_duration_seconds"]))
     if budget is not None:
         if budget.monthly_token_limit is not None:
-            max_tokens = (
-                budget.monthly_token_limit
-                if max_tokens is None
-                else min(max_tokens, budget.monthly_token_limit)
-            )
+            tokens.append(budget.monthly_token_limit - monthly.tokens)
         if budget.monthly_cost_cny_limit is not None:
-            max_cost = (
-                budget.monthly_cost_cny_limit
-                if max_cost is None
-                else min(max_cost, budget.monthly_cost_cny_limit)
+            costs.append(budget.monthly_cost_cny_limit - monthly.cost_cny)
+        if budget.daily_cost_cny_limit is not None:
+            costs.append(budget.daily_cost_cny_limit - daily.cost_cny)
+    if automation is not None:
+        if automation.budget_per_run_cny is not None:
+            costs.append(automation.budget_per_run_cny - spent_cost)
+        if automation.budget_daily_cny is not None:
+            costs.append(
+                automation.budget_daily_cny
+                - await _automation_spend(db, automation.id, default_day_start())
             )
-    if automation is not None and automation.budget_per_run_cny is not None:
-        max_cost = (
-            automation.budget_per_run_cny
-            if max_cost is None
-            else min(max_cost, automation.budget_per_run_cny)
-        )
-    return max_tokens, max_cost, float(settings.agent_default_max_duration_seconds)
+        if automation.budget_monthly_cny is not None:
+            costs.append(
+                automation.budget_monthly_cny
+                - await _automation_spend(db, automation.id, default_month_start())
+            )
+    return max(0, min(tokens)), max(Decimal("0"), min(costs)), duration
 
 
 def _lock_key(user_id: uuid.UUID) -> int:
@@ -86,21 +96,35 @@ def _lock_key(user_id: uuid.UUID) -> int:
 
 
 async def window_spend(db: AsyncSession, user_id: uuid.UUID, start: datetime) -> WindowSpend:
-    """聚合窗口内 Run 的 token 与 CNY 成本（waiting_budget 状态不计入）。"""
-
-    row = (
+    """按每次调用时间聚合已结算消费及未确认预留，兼容旧 Run 汇总。"""
+    calls = (
         await db.execute(
             select(
-                func.coalesce(func.sum(AgentRun.input_tokens + AgentRun.output_tokens), 0),
-                func.coalesce(func.sum(AgentRun.estimated_cost_cny), 0),
+                func.coalesce(func.sum(AgentModelCall.tokens), 0),
+                func.coalesce(func.sum(AgentModelCall.cost_cny), 0),
+            ).where(AgentModelCall.user_id == user_id, AgentModelCall.created_at >= start)
+        )
+    ).one()
+    legacy = (
+        await db.execute(
+            select(
+                func.coalesce(
+                    func.sum(
+                        AgentRun.input_tokens + AgentRun.output_tokens + AgentRun.reserved_tokens
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(AgentRun.estimated_cost_cny + AgentRun.reserved_cost_cny), 0
+                ),
             ).where(
                 AgentRun.user_id == user_id,
                 AgentRun.created_at >= start,
-                AgentRun.status != AgentRunStatus.waiting_budget,
+                ~select(AgentModelCall.id).where(AgentModelCall.run_id == AgentRun.id).exists(),
             )
         )
     ).one()
-    return WindowSpend(tokens=int(row[0]), cost_cny=Decimal(row[1]))
+    return WindowSpend(int(calls[0]) + int(legacy[0]), Decimal(calls[1]) + Decimal(legacy[1]))
 
 
 async def automation_for_run(db: AsyncSession, run_id: uuid.UUID) -> Automation | None:
@@ -115,18 +139,22 @@ async def automation_for_run(db: AsyncSession, run_id: uuid.UUID) -> Automation 
 
 
 async def _automation_spend(db: AsyncSession, automation_id: uuid.UUID, start: datetime) -> Decimal:
-    """聚合自动化在窗口内的 Run 成本（经 automation_runs 关联）。"""
-
-    row = await db.scalar(
-        select(func.coalesce(func.sum(AgentRun.estimated_cost_cny), 0))
+    """自动化预算也按调用时间归集，恢复后的新窗口不沿用创建时间。"""
+    calls = await db.scalar(
+        select(func.coalesce(func.sum(AgentModelCall.cost_cny), 0))
+        .join(AutomationRun, AutomationRun.agent_run_id == AgentModelCall.run_id)
+        .where(AutomationRun.automation_id == automation_id, AgentModelCall.created_at >= start)
+    )
+    legacy = await db.scalar(
+        select(func.coalesce(func.sum(AgentRun.estimated_cost_cny + AgentRun.reserved_cost_cny), 0))
         .join(AutomationRun, AutomationRun.agent_run_id == AgentRun.id)
         .where(
             AutomationRun.automation_id == automation_id,
             AgentRun.created_at >= start,
-            AgentRun.status != AgentRunStatus.waiting_budget,
+            ~select(AgentModelCall.id).where(AgentModelCall.run_id == AgentRun.id).exists(),
         )
     )
-    return Decimal(row or 0)
+    return Decimal(calls or 0) + Decimal(legacy or 0)
 
 
 async def check_budget_gate(
@@ -152,6 +180,19 @@ async def check_budget_gate(
         if limit is not None and Decimal(str(limit)) > 0:
             ratio = Decimal(str(used)) / Decimal(str(limit)) * 100
             if ratio >= warn_pct:
+                start = day_start if scope.startswith("daily") else month_start
+                existing = await db.scalar(
+                    select(SafetyEvent.id)
+                    .where(
+                        SafetyEvent.user_id == user.id,
+                        SafetyEvent.kind == "budget_soft_warning",
+                        SafetyEvent.subject_id == scope,
+                        SafetyEvent.created_at >= start,
+                    )
+                    .limit(1)
+                )
+                if existing is not None:
+                    return
                 await record_safety_event(
                     db,
                     kind="budget_soft_warning",
@@ -174,15 +215,13 @@ async def check_budget_gate(
                 )
 
     async def _block(scope: str, used: Decimal | int, limit: Decimal | int) -> None:
-        await record_safety_event(
+        await record_denial(
             db,
             kind="budget_exceeded",
-            severity=SafetySeverity.warning,
-            user_id=user.id,
-            tenant_id=user.tenant_id,
+            user=user,
             subject_type="budget",
             subject_id=scope,
-            detail={"used": str(used), "limit": str(limit)},
+            code=scope,
         )
         raise BudgetExceededError(scope, str(limit))
 
@@ -238,3 +277,122 @@ __all__ = [
     "effective_budgets",
     "window_spend",
 ]
+
+
+async def reserve_model_call(
+    db: AsyncSession,
+    user: User,
+    run: AgentRun,
+    *,
+    input_bound: int,
+    policy: EffectivePolicy | None,
+    max_tokens: int | None,
+    max_cost_cny: Decimal | None,
+) -> int:
+    """调用前在用户锁内持久预留最大支出，返回上游输出 token 上限。"""
+    from app.services.governance import cost_service
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    if (run.reserved_tokens or 0) or (run.reserved_cost_cny or 0):
+        raise BudgetExceededError("usage_unconfirmed", "等待供应商用量核对")
+    concurrency = (policy.rules.get("limits") or {}).get("max_concurrency") if policy else None
+    if concurrency is not None:
+        active = await db.scalar(
+            select(func.count(AgentRun.id)).where(
+                AgentRun.user_id == user.id, AgentRun.id != run.id, AgentRun.reserved_tokens > 0
+            )
+        )
+        if (active or 0) >= concurrency:
+            raise BudgetExceededError("concurrency", str(concurrency))
+    automation = await automation_for_run(db, run.id)
+    await check_budget_gate(db, user, automation)
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    tokens, cost, _ = await effective_budgets(db, user, automation, policy=policy, run=run)
+    if max_tokens is not None:
+        tokens = min(tokens or 0, max_tokens - (run.input_tokens or 0) - (run.output_tokens or 0))
+    if max_cost_cny is not None:
+        cost = min(cost or Decimal("0"), max_cost_cny - (run.estimated_cost_cny or Decimal("0")))
+    model_config = await db.get(ModelConfig, run.model, populate_existing=True)
+    if model_config is not None and model_config.daily_token_limit is not None:
+        model_key = int(hashlib.sha1(f"model-budget:{run.model}".encode()).hexdigest()[:12], 16)
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": model_key})
+        model_used = await db.scalar(
+            select(func.coalesce(func.sum(AgentModelCall.tokens), 0))
+            .join(AgentRun, AgentRun.id == AgentModelCall.run_id)
+            .where(AgentRun.model == run.model, AgentModelCall.created_at >= default_day_start())
+        )
+        tokens = min(tokens or 0, model_config.daily_token_limit - int(model_used or 0))
+    prices = run.model_prices
+    if not prices or prices.get("input") is None or prices.get("output") is None:
+        raise BudgetExceededError("price_unknown", "缺少可核验模型单价")
+    input_cost = cost_service.estimate_cny(prices, input_bound, 0)
+    output = min(4096, (tokens or 0) - input_bound)
+    output_price = Decimal(str(prices["output"])) / Decimal("1000000")
+    if cost is not None:
+        if input_cost > cost:
+            output = 0
+        elif output_price > 0:
+            output = min(output, int((cost - input_cost) / output_price))
+    if output < 1:
+        raise BudgetExceededError("model_call", "剩余预算不足以发起调用")
+    existing = await db.scalar(
+        select(AgentModelCall.id).where(AgentModelCall.run_id == run.id).limit(1)
+    )
+    if existing is None and (
+        (run.input_tokens or 0) + (run.output_tokens or 0) or run.estimated_cost_cny
+    ):
+        db.add(
+            AgentModelCall(
+                run_id=run.id,
+                user_id=user.id,
+                tokens=(run.input_tokens or 0) + (run.output_tokens or 0),
+                cost_cny=run.estimated_cost_cny or Decimal("0"),
+                settled=True,
+                created_at=run.created_at,
+            )
+        )
+    run.reserved_tokens = input_bound + output
+    run.reserved_cost_cny = cost_service.estimate_cny(prices, input_bound, output)
+    db.add(
+        AgentModelCall(
+            run_id=run.id,
+            user_id=user.id,
+            tokens=run.reserved_tokens,
+            cost_cny=run.reserved_cost_cny,
+            settled=False,
+        )
+    )
+    await db.commit()
+    return output
+
+
+async def settle_model_call(
+    db: AsyncSession,
+    user: User,
+    run: AgentRun,
+    *,
+    input_tokens: int,
+    output_tokens: int,
+) -> None:
+    """用供应商返回的真实用量结算，并释放同次调用剩余预留。"""
+    from app.services.governance import cost_service
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    run.input_tokens = (run.input_tokens or 0) + input_tokens
+    run.output_tokens = (run.output_tokens or 0) + output_tokens
+    run.estimated_cost_cny = (run.estimated_cost_cny or Decimal("0")) + cost_service.estimate_cny(
+        run.model_prices, input_tokens, output_tokens
+    )
+    call = await db.scalar(
+        select(AgentModelCall)
+        .where(AgentModelCall.run_id == run.id, AgentModelCall.settled.is_(False))
+        .with_for_update()
+    )
+    if call is None:
+        raise BudgetExceededError("reservation_missing", "调用预留不存在")
+    call.tokens = input_tokens + output_tokens
+    call.cost_cny = cost_service.estimate_cny(run.model_prices, input_tokens, output_tokens)
+    call.settled = True
+    run.reserved_tokens = 0
+    run.reserved_cost_cny = Decimal("0")
+    await db.commit()

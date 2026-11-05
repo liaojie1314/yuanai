@@ -5,6 +5,7 @@ export {
   useDesktopOAuthExchange,
   useGoogleNativeLogin,
   useLogin,
+  useLoginWithMfa,
   useLogout,
   useRegister,
   useResetPassword,

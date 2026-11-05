@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 
 from app.tools.contracts import (
+    ALLOWED_TOOL_DOMAINS,
     ToolArguments,
     ToolContext,
     ToolError,
@@ -182,6 +183,7 @@ class ToolRegistry:
 
         handler = self._handlers[name]
         execution_context = context or ToolContext()
+        scope_token = ALLOWED_TOOL_DOMAINS.set(execution_context.allowed_domains)
         try:
             if inspect.iscoroutinefunction(handler):
                 result = await asyncio.wait_for(
@@ -200,6 +202,9 @@ class ToolRegistry:
             raise
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             raise ToolExecutionError(ToolErrorCode.EXECUTION_FAILED) from error
+
+        finally:
+            ALLOWED_TOOL_DOMAINS.reset(scope_token)
 
         try:
             encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))

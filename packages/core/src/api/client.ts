@@ -35,6 +35,10 @@ const AUTH_EXEMPT_PATHS = [
   '/auth/refresh',
   '/auth/send-verify-code',
   '/auth/reset-password',
+  '/auth/mfa',
+  '/auth/google/native',
+  '/auth/desktop/exchange',
+  '/auth/qr-login/exchange',
 ]
 
 interface RetriableConfig extends InternalAxiosRequestConfig {
@@ -76,7 +80,7 @@ export function setApiBaseUrl(value: string): void {
 
 apiClient.interceptors.request.use((config) => {
   const token = tokenGetter?.()
-  if (token) {
+  if (token && !config.headers.has('Authorization')) {
     config.headers['Authorization'] = `Bearer ${token}`
   }
   return config

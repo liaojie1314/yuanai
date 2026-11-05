@@ -22,6 +22,9 @@ def estimate_cny(
 
     if not prices:
         return Decimal("0")
+    from app.services.governance.model_registry_service import validate_prices
+
+    validate_prices(prices)
     input_price = prices.get("input")
     output_price = prices.get("output")
     cost = Decimal("0")

@@ -3,7 +3,7 @@
 评估语义（全部条件同时存在时 AND）：全局 enabled → 租户白名单 → 用户白名单 →
 客户端版本 semver 区间 → 百分比分桶。缓存为进程内 30s TTL，叠加每次评估对
 Redis 版本键 `gov:flags:version` 的比对（写路径 INCR），使 kill switch 变更
-能在其他进程立即生效；Redis 不可用时降级为纯 TTL 缓存，不 fail closed 也不崩。
+能在其他进程立即生效；Redis 不可用时重新读取数据库；紧急开关始终读取数据库最新值。
 """
 
 from __future__ import annotations
@@ -15,8 +15,10 @@ import time
 import uuid
 
 from redis.exceptions import RedisError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
+from sqlalchemy.util.concurrency import await_only
 
 from app.core.redis import redis_client
 from app.models.feature_flag import FeatureFlag
@@ -179,6 +181,8 @@ async def _refresh_cache_version() -> None:
 
     global _seen_version
     current = await _redis_get_version()
+    if current is None:
+        _cache.clear()
     if current == _seen_version:
         return
     _cache.clear()
@@ -219,11 +223,15 @@ async def enabled(
     cache_key = _cache_key(key, user, client_version)
     entry = _cache.get(cache_key)
     now = time.monotonic()
-    if entry is not None and entry[1] > now:
+    sensitive = key == AGENT_PAUSED_KEY or key.endswith((".disabled", ".agent_paused"))
+    if not sensitive and not db.info.get("flags_changed") and entry is not None and entry[1] > now:
         return entry[0]
-    flag = await db.scalar(select(FeatureFlag).where(FeatureFlag.key == key))
+    flag = await db.scalar(
+        select(FeatureFlag).where(FeatureFlag.key == key).execution_options(populate_existing=True)
+    )
     result = _evaluate(flag, user, client_version) if flag is not None else False
-    _cache[cache_key] = (result, now + CACHE_TTL_SECONDS)
+    if not sensitive and not db.info.get("flags_changed"):
+        _cache[cache_key] = (result, now + CACHE_TTL_SECONDS)
     return result
 
 
@@ -269,7 +277,8 @@ async def upsert_flag(
     if updated_by is not None:
         flag.updated_by = updated_by
     await db.flush()
-    await _bump_version()
+    db.info["flags_changed"] = True
+    _cache.clear()
     return flag
 
 
@@ -298,3 +307,73 @@ async def record_safety_event(
     db.add(event)
     await db.flush()
     return event
+
+
+@event.listens_for(Session, "after_commit")
+def _flags_committed(session: Session) -> None:
+    """提交成功后再广播缓存版本，避免新版本搭配旧数据库值。"""
+    if session.info.pop("flags_changed", False):
+        await_only(_bump_version())
+
+
+@event.listens_for(Session, "after_rollback")
+def _flags_rolled_back(session: Session) -> None:
+    """回滚的开关更新不广播版本。"""
+    session.info.pop("flags_changed", None)
+    _cache.clear()
+
+
+async def agent_paused(db: AsyncSession, user: User) -> bool:
+    """在安全边界读取用户暂停状态及跨进程实时开关。"""
+    paused = await db.scalar(select(User.agent_paused).where(User.id == user.id))
+    return (
+        bool(paused)
+        or await enabled(db, AGENT_PAUSED_KEY, user)
+        or await enabled(db, f"users.{user.id}.agent_paused", user)
+    )
+
+
+async def record_denial(
+    db: AsyncSession,
+    *,
+    kind: str,
+    user: User | None,
+    subject_type: str,
+    subject_id: str,
+    code: str,
+) -> None:
+    """独立提交拒绝证据，外层 HTTP 或执行事务回滚不抹除安全事件。"""
+    from app.core.metrics import (
+        GOV_BUDGET_BLOCKS_TOTAL,
+        GOV_KILL_SWITCH_ACTIONS_TOTAL,
+        GOV_POLICY_DENIES_TOTAL,
+    )
+    from app.services.governance import audit_service
+
+    async with async_sessionmaker(db.bind, expire_on_commit=False)() as evidence:
+        await record_safety_event(
+            evidence,
+            kind=kind,
+            severity=SafetySeverity.warning,
+            user_id=user.id if user else None,
+            tenant_id=user.tenant_id if user else None,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            detail={"code": code},
+        )
+        await audit_service.record(
+            evidence,
+            action=f"governance.{kind}",
+            actor=user,
+            resource_type=subject_type,
+            resource_id=subject_id,
+            outcome="denied",
+            detail={"code": code},
+        )
+        await evidence.commit()
+    if kind == "kill_switch":
+        GOV_KILL_SWITCH_ACTIONS_TOTAL.inc(target=subject_type)
+    elif kind == "budget_exceeded":
+        GOV_BUDGET_BLOCKS_TOTAL.inc(scope=code)
+    else:
+        GOV_POLICY_DENIES_TOTAL.inc(rule=code)

@@ -108,6 +108,14 @@ class AgentRun(Base):
     requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Run 启动时固定的策略版本（{scope: policy_version_id}）
     policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    model_route_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    model_prices: Mapped[dict[str, float | None] | None] = mapped_column(JSON, nullable=True)
+    reserved_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    reserved_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(18, 9), nullable=False, default=Decimal("0"), server_default="0"
+    )
     max_steps: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=12)
     current_step: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -206,3 +214,22 @@ class AgentEvent(Base):
     )
 
     run: Mapped[AgentRun] = relationship(back_populates="events")
+
+
+class AgentModelCall(Base):
+    """每次模型调用的预留与供应商结算，窗口归属按调用时间固定。"""
+
+    __tablename__ = "agent_model_calls"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cost_cny: Mapped[Decimal] = mapped_column(Numeric(18, 9), nullable=False)
+    settled: Mapped[bool] = mapped_column(nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )

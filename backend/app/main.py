@@ -10,12 +10,16 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api.v1 import (
+    admin,
     admin_agent,
+    admin_runs,
     agent,
     auth,
     automations,
+    break_glass,
     chat,
     knowledge,
+    me,
     media,
     memories,
     models,
@@ -29,6 +33,7 @@ from app.api.v1 import (
     webhooks,
 )
 from app.api.v1 import files as files_router
+from app.api.v1.admin import approvals as admin_approvals
 from app.core.config import settings
 from app.core.database import engine
 from app.core.metrics import render_metrics
@@ -131,6 +136,13 @@ app.include_router(agent.router, prefix="/api/v1")
 app.include_router(personas.router, prefix="/api/v1")
 app.include_router(personas.candidates_router, prefix="/api/v1")
 app.include_router(admin_agent.router, prefix="/api/v1")
+for _admin_router in admin.ALL_ROUTERS:
+    app.include_router(_admin_router, prefix="/api/v1")
+app.include_router(admin_approvals.approvals, prefix="/api/v1")
+app.include_router(admin_approvals.automations, prefix="/api/v1")
+app.include_router(break_glass.router, prefix="/api/v1")
+app.include_router(admin_runs.router, prefix="/api/v1")
+app.include_router(me.router, prefix="/api/v1")
 app.include_router(tools.router, prefix="/api/v1")
 app.include_router(memories.router, prefix="/api/v1")
 app.include_router(skills.router, prefix="/api/v1")

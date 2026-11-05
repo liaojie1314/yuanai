@@ -29,6 +29,7 @@ from app.schemas.automation import AutomationCreateRequest, AutomationUpdateRequ
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
+from app.services.governance import model_registry_service
 from app.services.push_service import send_to_user
 
 
@@ -336,6 +337,10 @@ async def claim_due_automations(
             max_steps=automation.max_steps,
             idempotency_key=key,
         )
+        try:
+            await model_registry_service.prepare_run(db, agent_run, user)
+        except model_registry_service.ModelGovernanceError:
+            continue
         automation_run = AutomationRun(
             automation_id=automation.id,
             user_id=automation.user_id,
@@ -425,6 +430,10 @@ async def run_automation_now(
         max_steps=automation.max_steps,
         idempotency_key=f"automation:{automation.id}:manual:{uuid.uuid4()}",
     )
+    try:
+        await model_registry_service.prepare_run(db, agent_run, user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise AutomationStateError(error.code) from error
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=user_id,
@@ -470,7 +479,11 @@ async def sync_automation_runs(*, now: datetime, db: AsyncSession) -> int:
         agent_run = await db.scalar(select(AgentRun).where(AgentRun.id == item.agent_run_id))
         if agent_run is None:
             continue
-        target = AutomationRunStatus(agent_run.status.value)
+        target = (
+            AutomationRunStatus.waiting_input
+            if agent_run.status is AgentRunStatus.waiting_budget
+            else AutomationRunStatus(agent_run.status.value)
+        )
         if item.status is not target:
             item.status = target
             changed += 1
@@ -491,6 +504,23 @@ async def sync_automation_runs(*, now: datetime, db: AsyncSession) -> int:
                 item.wait_reason = "approval"
                 if reset_notification:
                     item.wait_notified_at = None
+        elif agent_run.status is AgentRunStatus.waiting_budget or (
+            agent_run.status is AgentRunStatus.waiting_input
+            and agent_run.error_message
+            in {
+                "AGENT_PAUSED",
+                "MODEL_DISABLED",
+                "MODEL_CIRCUIT_OPEN",
+                "MODEL_GRAY_EXCLUDED",
+                "MODEL_REGION_DENIED",
+            }
+        ):
+            reason = "budget" if agent_run.status is AgentRunStatus.waiting_budget else "governance"
+            if item.wait_reason != reason or item.wait_deadline is not None:
+                item.wait_reason = reason
+                item.wait_deadline = None
+                item.wait_notified_at = None
+                changed += 1
         elif agent_run.status is AgentRunStatus.waiting_input:
             if item.wait_reason != "input" or item.wait_deadline is None:
                 item.wait_deadline = now.astimezone(UTC) + WAITING_INPUT_TIMEOUT

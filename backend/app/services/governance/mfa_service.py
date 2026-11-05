@@ -1,42 +1,57 @@
-"""TOTP MFA：绑定、两步登录质询、恢复码与防重放。
-
-密钥只以 TenantSecretStore 密文落库（users.mfa_secret_ref），任何表不存明文；
-恢复码以 bcrypt 哈希同样入密文库，明文只在启用成功时返回一次。
-管理员角色（operator/security_admin/platform_admin）登录强制两步。
-"""
+"""TOTP 绑定、登录和严格二次认证；密钥与恢复码只在租户密文库保存。"""
 
 from __future__ import annotations
 
-import hashlib
+import logging
+import re
 import secrets
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pyotp
+from redis.exceptions import RedisError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import redis_client
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, mfa_binding, verify_password
 from app.models.user import User
-from app.services.secret_store import TenantSecretStore
+from app.services.governance import audit_service
+from app.services.secret_store import SecretStoreUnavailableError, TenantSecretStore
 
 MFA_SECRET_REF_PREFIX = "gov/mfa/secret"
 MFA_RECOVERY_REF_PREFIX = "gov/mfa/recovery"
-# 防重放：记录上次接受的时间片（30s 一片），同片及更早的码拒绝
 _REPLAY_KEY = "gov:mfa:{user_id}:counter"
 _ISSUER = "YuanAI"
+logger = logging.getLogger(__name__)
+# 比较与写入必须在同一个 Redis 操作内；过期窗口长于全部有效邻片。
+_CONSUME_COUNTER = """
+local previous = redis.call('GET', KEYS[1])
+if previous and tonumber(previous) >= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', 120)
+return 1
+"""
+# 每个用户、每种认证用途五分钟内最多十次，换质询令牌不能重置次数。
+_COUNT_ATTEMPT = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('EXPIRE', KEYS[1], 300) end
+return count
+"""
 
 
 class MfaError(ValueError):
-    """MFA 流程错误；code 取 MFA_REQUIRED / MFA_CODE_INVALID / MFA_REPLAY / MFA_NOT_ENROLLED。"""
+    """带结构化错误码和 HTTP 状态的认证错误，不包含凭据内容。"""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, status_code: int = 401) -> None:
         super().__init__(message)
         self.code = code
+        self.status_code = status_code
 
 
 def admin_role_required_mfa(role: str) -> bool:
-    """管理员角色登录强制 MFA（角色集）。"""
-
+    """运营、安全和平台管理员必须先绑定并完成 MFA。"""
     return role in {"operator", "security_admin", "platform_admin"}
 
 
@@ -44,144 +59,214 @@ async def _store(user: User) -> TenantSecretStore:  # noqa: ARG001
     return TenantSecretStore()
 
 
+async def _lock_user(db: AsyncSession, user: User) -> None:
+    """串行化绑定与恢复码替换；弱化行锁以允许独立密文会话检查用户外键。"""
+    await db.execute(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if not user.is_active:
+        raise MfaError("AUTH_ACCOUNT_DISABLED", "账户已被停用")
+
+
+@asynccontextmanager
+async def _audited(
+    db: AsyncSession, user: User, action: str, *, commit: bool = True
+) -> AsyncIterator[None]:
+    """成功随操作提交，拒绝在抛异常前提交审计，避免请求回滚丢失拒绝证据。"""
+    actor_id, tenant_id, role = user.id, user.tenant_id, user.role
+    try:
+        await _enforce_attempt(user, action)
+        yield
+    except (MfaError, SecretStoreUnavailableError, SQLAlchemyError) as cause:
+        if isinstance(cause, MfaError):
+            error = cause
+        else:
+            error = MfaError("MFA_SECRET_UNAVAILABLE", "安全凭据服务暂不可用，请稍后重试", 503)
+            await db.rollback()
+        await audit_service.record(
+            db,
+            action=action,
+            actor_user_id=actor_id,
+            actor_role=role,
+            tenant_id=tenant_id,
+            resource_type="user",
+            resource_id=str(actor_id),
+            outcome="failure",
+            detail={"reason": error.code},
+        )
+        await db.commit()
+        raise error from cause if error is not cause else None
+    else:
+        await audit_service.record(
+            db,
+            action=action,
+            actor=user,
+            resource_type="user",
+            resource_id=str(user.id),
+        )
+        if commit:
+            await db.commit()
+
+
+async def _cleanup(user: User, *refs: str | None) -> None:
+    """仅在新引用已提交后清旧密文；清理失败不损坏当前可用绑定。"""
+    for ref in refs:
+        if ref:
+            try:
+                await (await _store(user)).delete(user.id, ref)
+            except (SecretStoreUnavailableError, SQLAlchemyError):
+                logger.warning("MFA 旧密文清理失败")
+
+
 async def begin_enrollment(db: AsyncSession, user: User) -> tuple[str, str]:
-    """生成并保存新的 TOTP 密钥，返回 (secret, otpauth URI)。
-
-    密钥立即加密落库，mfa_enabled 保留当前值；重复调用替换旧密钥。
-    verify_and_enable 负责校验首码并启用 MFA。
-    """
-
-    secret = pyotp.random_base32()
-    store = await _store(user)
-    ref = await store.put(user.id, f"{MFA_SECRET_REF_PREFIX}:{secret}")
-    if user.mfa_secret_ref:
-        try:
-            await store.delete(user.id, user.mfa_secret_ref)
-        except Exception:  # noqa: BLE001 - 旧引用清理失败不阻断新绑定
-            pass
-    user.mfa_secret_ref = ref
-    await db.commit()
-    uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user.email, issuer_name=_ISSUER)
-    return secret, uri
+    """为尚未启用的用户生成密钥；已启用的绑定不能直接替换。"""
+    async with _audited(db, user, "auth.mfa.setup"):
+        await _lock_user(db, user)
+        if user.mfa_enabled:
+            raise MfaError("MFA_ALREADY_ENABLED", "两步验证已启用", 409)
+        secret = pyotp.random_base32()
+        old_ref = user.mfa_secret_ref
+        ref = await (await _store(user)).put(user.id, f"{MFA_SECRET_REF_PREFIX}:{secret}")
+        user.mfa_secret_ref = ref
+    await _cleanup(user, old_ref)
+    return secret, pyotp.TOTP(secret).provisioning_uri(name=user.email, issuer_name=_ISSUER)
 
 
-async def _load_secret(user: User) -> str | None:
-    """从密文库读回 TOTP 密钥；值形如 ``gov/mfa/secret:<base32>``（ref 本身无该前缀）。"""
-
+async def _load_secret(user: User) -> str:
+    """读取当前绑定密钥，缺失或损坏时拒绝降级。"""
     if not user.mfa_secret_ref:
-        return None
+        raise MfaError("MFA_NOT_ENROLLED", "请先绑定验证器", 409)
     value = await (await _store(user)).get(user.id, user.mfa_secret_ref)
     if value is None or not value.startswith(f"{MFA_SECRET_REF_PREFIX}:"):
-        return None
+        raise MfaError("MFA_SECRET_UNAVAILABLE", "安全凭据服务暂不可用，请稍后重试", 503)
     return value[len(MFA_SECRET_REF_PREFIX) + 1 :]
 
 
-async def verify_and_enable(db: AsyncSession, user: User, code: str) -> list[str]:
-    """校验首码并启用 MFA，发放 10 条一次性恢复码（明文仅此一次返回）。"""
+async def _consume_timestep(user: User, timestep: int) -> bool:
+    """原子消费实际匹配片，拒绝同片和更旧片；Redis 故障时关闭认证入口。"""
+    binding = mfa_binding(user.mfa_secret_ref) if user.mfa_secret_ref else "unbound"
+    key = f"{_REPLAY_KEY.format(user_id=user.id)}:{binding}"
+    try:
+        result = await redis_client.eval(_CONSUME_COUNTER, 1, key, timestep)
+    except RedisError as error:
+        raise MfaError("MFA_GUARD_UNAVAILABLE", "安全验证服务暂不可用，请稍后重试", 503) from error
+    return isinstance(result, int) and result == 1
 
+
+async def _enforce_attempt(user: User, purpose: str) -> None:
+    """原子限制用户在同一认证用途的尝试次数，安全缓存不可用时拒绝。"""
+    key = f"{_REPLAY_KEY.format(user_id=user.id)}:attempt:{purpose}"
+    try:
+        count = await redis_client.eval(_COUNT_ATTEMPT, 1, key)
+    except RedisError as error:
+        raise MfaError("MFA_GUARD_UNAVAILABLE", "安全验证服务暂不可用，请稍后重试", 503) from error
+    if not isinstance(count, int):
+        raise MfaError("MFA_GUARD_UNAVAILABLE", "安全验证服务暂不可用，请稍后重试", 503)
+    if count > 10:
+        raise MfaError("MFA_THROTTLED", "安全验证尝试过多，请五分钟后重试", 429)
+
+
+async def _verify_totp(user: User, code: str) -> None:
+    """只接受六位 TOTP，按匹配片消费而非按请求到达片消费。"""
+    if re.fullmatch(r"[0-9]{6}", code) is None:
+        raise MfaError("MFA_CODE_INVALID", "请输入验证器中的六位验证码")
     secret = await _load_secret(user)
-    if secret is None:
-        raise MfaError("MFA_NOT_ENROLLED", "先调用 setup 生成密钥")
-    if not pyotp.TOTP(secret).verify(code, valid_window=1):
-        raise MfaError("MFA_CODE_INVALID", "验证码错误")
-    user.mfa_enabled = True
-    recovery = [secrets.token_hex(4) for _ in range(10)]
-    store = await _store(user)
-    hashed = "\n".join(hash_password(item) for item in recovery)
-    if user.mfa_recovery_ref:
-        try:
-            await store.delete(user.id, user.mfa_recovery_ref)
-        except Exception:  # noqa: BLE001
-            pass
-    user.mfa_recovery_ref = await store.put(user.id, f"{MFA_RECOVERY_REF_PREFIX}:{hashed}")
-    await db.commit()
+    totp = pyotp.TOTP(secret)
+    current = int(time.time() // totp.interval)
+    try:
+        matched = next(
+            (
+                step
+                for step in (current + 1, current, current - 1)
+                if step >= 0 and pyotp.utils.strings_equal(totp.at(step * totp.interval), code)
+            ),
+            None,
+        )
+    except (ValueError, TypeError) as error:
+        raise MfaError("MFA_SECRET_UNAVAILABLE", "验证器密钥不可用，请联系支持人员", 503) from error
+    if matched is None:
+        raise MfaError("MFA_CODE_INVALID", "验证码错误，请检查验证器时间")
+    if not await _consume_timestep(user, matched):
+        raise MfaError("MFA_REPLAY", "验证码已使用，请等待验证器生成新码")
+
+
+async def verify_and_enable(db: AsyncSession, user: User, code: str) -> list[str]:
+    """原子完成首次绑定，首码也须一次性消费；恢复码明文只返回一次。"""
+    async with _audited(db, user, "auth.mfa.enabled"):
+        await _lock_user(db, user)
+        if user.mfa_enabled:
+            raise MfaError("MFA_ALREADY_ENABLED", "两步验证已启用", 409)
+        await _verify_totp(user, code)
+        recovery = [secrets.token_hex(4) for _ in range(10)]
+        hashed = "\n".join(hash_password(item) for item in recovery)
+        old_ref = user.mfa_recovery_ref
+        ref = await (await _store(user)).put(user.id, f"{MFA_RECOVERY_REF_PREFIX}:{hashed}")
+        user.mfa_recovery_ref = ref
+        user.mfa_enabled = True
+    await _cleanup(user, old_ref)
     return recovery
 
 
 async def disable(db: AsyncSession, user: User, code: str) -> None:
-    """校验有效 TOTP 码后关闭 MFA 并清理密文。"""
-
-    if not user.mfa_enabled:
-        return
-    secret = await _load_secret(user)
-    if secret is None or not pyotp.TOTP(secret).verify(code, valid_window=1):
-        raise MfaError("MFA_CODE_INVALID", "验证码错误")
-    store = await _store(user)
-    for ref in (user.mfa_secret_ref, getattr(user, "mfa_recovery_ref", None)):
-        if ref:
-            try:
-                await store.delete(user.id, ref)
-            except Exception:  # noqa: BLE001
-                pass
-    user.mfa_enabled = False
-    user.mfa_secret_ref = None
-    user.mfa_recovery_ref = None
-    await db.commit()
+    """消费未使用的 TOTP 后禁用普通用户 MFA；管理员不可禁用。"""
+    async with _audited(db, user, "auth.mfa.disabled"):
+        await _lock_user(db, user)
+        if admin_role_required_mfa(user.role):
+            raise MfaError("MFA_REQUIRED", "管理员必须保留两步验证", 409)
+        if not user.mfa_enabled:
+            raise MfaError("MFA_NOT_ENROLLED", "两步验证未启用", 409)
+        await _verify_totp(user, code)
+        old_secret, old_recovery = user.mfa_secret_ref, user.mfa_recovery_ref
+        user.mfa_enabled = False
+        user.mfa_secret_ref = None
+        user.mfa_recovery_ref = None
+    await _cleanup(user, old_secret, old_recovery)
 
 
-async def _consume_timestep(user: User, timestep: int) -> bool:
-    """防重放：接受严格更新的时间片；Redis 不可用时放行（可用性优先）。"""
-
-    key = _REPLAY_KEY.format(user_id=user.id)
-    try:
-        last = await redis_client.get(key)
-        if last is not None and int(last) >= timestep:
-            return False
-        await redis_client.set(key, timestep)
-    except Exception:  # noqa: BLE001 - Redis 故障不锁死登录
-        return True
-    return True
+async def verify_totp(db: AsyncSession, user: User, code: str) -> None:
+    """严格二次认证只允许 TOTP；成功审计由批准事务一起提交。"""
+    async with _audited(db, user, "auth.mfa.totp", commit=False):
+        await _lock_user(db, user)
+        if not user.mfa_enabled:
+            raise MfaError("MFA_NOT_ENROLLED", "请先启用两步验证", 409)
+        await _verify_totp(user, code)
 
 
 async def challenge(db: AsyncSession, user: User, code: str) -> None:
-    """两步登录质询：接受 TOTP 码或一次性恢复码；同/旧时间片拒绝。"""
+    """登录允许 TOTP 或恢复码；同一恢复码并发只能消费一次。"""
+    old_ref: str | None = None
+    async with _audited(db, user, "auth.mfa.challenge"):
+        await _lock_user(db, user)
+        if not user.mfa_enabled:
+            raise MfaError("MFA_NOT_ENROLLED", "请先启用两步验证", 409)
+        if re.fullmatch(r"[0-9a-fA-F]{8}", code):
+            old_ref = await _consume_recovery(db, user, code.lower())
+        else:
+            await _verify_totp(user, code)
+    await _cleanup(user, old_ref)
 
-    secret = await _load_secret(user)
-    if secret is not None and pyotp.TOTP(secret).verify(code, valid_window=1):
-        timestep = int(time.time() // 30)  # pyotp 默认 30s 一片
-        if not await _consume_timestep(user, timestep):
-            raise MfaError("MFA_REPLAY", "验证码已被使用，请用新码")
-        return
-    if await _consume_recovery(db, user, code):
-        return
-    raise MfaError("MFA_CODE_INVALID", "验证码或恢复码错误")
 
-
-async def _consume_recovery(db: AsyncSession, user: User, code: str) -> bool:
-    """恢复码一次性消费：命中的哈希行从密文记录中移除。"""
-
+async def _consume_recovery(db: AsyncSession, user: User, code: str) -> str:
+    """在已持有的用户行锁内先写新密文，再切引用；旧密文在提交后清理。"""
     ref = user.mfa_recovery_ref
     if not ref:
-        return False
+        raise MfaError("MFA_CODE_INVALID", "恢复码无效或已使用")
     store = await _store(user)
     value = await store.get(user.id, ref)
     if value is None or not value.startswith(f"{MFA_RECOVERY_REF_PREFIX}:"):
-        return False
-    payload = value[len(MFA_RECOVERY_REF_PREFIX) + 1 :]
-    lines = payload.split("\n")
-    remaining = [line for line in lines if not verify_password(code, line)]
+        raise MfaError("MFA_SECRET_UNAVAILABLE", "恢复码服务暂不可用，请稍后重试", 503)
+    lines = value[len(MFA_RECOVERY_REF_PREFIX) + 1 :].splitlines()
+    try:
+        remaining = [line for line in lines if not verify_password(code, line)]
+    except ValueError as error:
+        raise MfaError("MFA_SECRET_UNAVAILABLE", "恢复码服务暂不可用，请稍后重试", 503) from error
     if len(remaining) == len(lines):
-        return False
-    await store.delete(user.id, ref)
+        raise MfaError("MFA_CODE_INVALID", "恢复码无效或已使用")
     user.mfa_recovery_ref = await store.put(
         user.id, f"{MFA_RECOVERY_REF_PREFIX}:{chr(10).join(remaining)}"
     )
-    await db.commit()
-    return True
-
-
-def code_fingerprint(code: str) -> str:
-    """日志/审计用的码指纹（不回显明文）。"""
-
-    return hashlib.sha256(code.encode()).hexdigest()[:12]
-
-
-__all__ = [
-    "MfaError",
-    "admin_role_required_mfa",
-    "begin_enrollment",
-    "challenge",
-    "code_fingerprint",
-    "disable",
-    "verify_and_enable",
-]
+    await db.flush()
+    return ref

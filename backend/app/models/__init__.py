@@ -19,6 +19,7 @@ from app.models.automation import (
     AutomationTriggerType,
     WebhookEndpoint,
 )
+from app.models.break_glass import BreakGlassRequest, BreakGlassStatus
 from app.models.budget import UserBudget
 from app.models.conversation import Conversation
 from app.models.expo_push_token import ExpoPushToken
@@ -173,6 +174,8 @@ __all__ = [
     "TenantKind",
     "AuditEvent",
     "AuditOutcome",
+    "BreakGlassRequest",
+    "BreakGlassStatus",
     "CircuitState",
     "FeatureFlag",
     "ModelConfig",

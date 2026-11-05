@@ -195,6 +195,7 @@ class ToolExecution(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # 执行时生效的策略版本
     policy_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[ToolExecutionStatus] = mapped_column(
         Enum(ToolExecutionStatus, native_enum=False, length=12),
         nullable=False,

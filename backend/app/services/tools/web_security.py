@@ -13,6 +13,8 @@ from urllib.parse import urljoin, urlsplit
 import httpcore
 import httpx
 
+from app.tools.contracts import ALLOWED_TOOL_DOMAINS
+
 _MAX_HTML_CHARS = 100_000
 _BLOCKED_HOSTS = {"localhost", "localhost.localdomain", "metadata.google.internal"}
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -55,6 +57,11 @@ def resolve_public_url(value: str) -> tuple[str, str]:
     ):
         raise UrlPolicyError("Only credential-free HTTPS URLs are allowed")
     normalized_host = hostname.rstrip(".").lower()
+    allowed_domains = ALLOWED_TOOL_DOMAINS.get()
+    if allowed_domains is not None and normalized_host not in {
+        host.rstrip(".").lower() for host in allowed_domains
+    }:
+        raise UrlPolicyError("DOMAIN_DENIED")
     if normalized_host in _BLOCKED_HOSTS or _is_private_address(normalized_host):
         raise UrlPolicyError("Private or metadata addresses are blocked")
     try:

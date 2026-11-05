@@ -1653,8 +1653,19 @@ async def _create_chat_stream(
     extra_body: dict[str, object] | None,
     tools: list[ChatCompletionToolParam] | None = None,
     stream_options: ChatCompletionStreamOptionsParam | None = None,
+    max_output_tokens: int | None = None,
 ) -> AsyncStream[ChatCompletionChunk]:
     """在保持 provider 思考参数的同时创建 OpenAI-compatible SSE 流。"""
+    if max_output_tokens is not None:
+        return await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            stream=True,
+            extra_body=extra_body,
+            tools=tools or [],
+            stream_options=stream_options,
+            max_tokens=max_output_tokens,
+        )
     if tools is None and extra_body is None:
         return await client.chat.completions.create(model=model, messages=messages, stream=True)
     if tools is None:
@@ -1811,6 +1822,7 @@ async def stream_agent(
     tools: list[ToolDefinition],
     *,
     enable_thinking: bool = False,
+    max_output_tokens: int | None = None,
 ) -> AsyncGenerator[ModelEvent, None]:
     """发送 Agent 模型流，并把 provider 事件归一化为稳定领域事件。
 
@@ -1827,11 +1839,13 @@ async def stream_agent(
         raise ModelVisionUnsupportedError()
 
     client = _get_client(config["provider"], config["base_url"])
+    if max_output_tokens is not None:
+        client = client.with_options(max_retries=0)
     provider_messages = cast(list[ChatCompletionMessageParam], messages)
     provider_tools = cast(list[ChatCompletionToolParam], tools)
     extra_body = _chat_extra_body(config["provider"], enable_thinking)
 
-    for attempt in range(MODEL_STREAM_MAX_RETRIES + 1):
+    for attempt in range((0 if max_output_tokens is not None else MODEL_STREAM_MAX_RETRIES) + 1):
         emitted_event = False
         try:
             async with asyncio.timeout(MODEL_STREAM_TIMEOUT_SECONDS):
@@ -1841,6 +1855,7 @@ async def stream_agent(
                     messages=provider_messages,
                     extra_body=extra_body,
                     tools=provider_tools,
+                    max_output_tokens=max_output_tokens,
                     stream_options=cast(
                         ChatCompletionStreamOptionsParam,
                         {"include_usage": True},
@@ -1858,12 +1873,20 @@ async def stream_agent(
             )
             return
         except TimeoutError:
-            if not emitted_event and attempt < MODEL_STREAM_MAX_RETRIES:
+            if (
+                max_output_tokens is None
+                and not emitted_event
+                and attempt < MODEL_STREAM_MAX_RETRIES
+            ):
                 continue
             yield ModelFailed(code="MODEL_TIMEOUT", message="模型调用超时")
             return
         except (OpenAIError, httpx.HTTPError, RuntimeError, TypeError, ValueError):
-            if not emitted_event and attempt < MODEL_STREAM_MAX_RETRIES:
+            if (
+                max_output_tokens is None
+                and not emitted_event
+                and attempt < MODEL_STREAM_MAX_RETRIES
+            ):
                 continue
             yield ModelFailed(
                 code="MODEL_PROVIDER_ERROR",

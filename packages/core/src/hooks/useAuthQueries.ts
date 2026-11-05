@@ -10,6 +10,8 @@ import {
   getMyPreferences,
   getMyStats,
   login,
+  loginWithMfa,
+  isMfaRequired,
   loginWithGoogleIdToken,
   logout,
   register,
@@ -45,6 +47,24 @@ export function useLogin() {
     mutationFn: ({ email, password }: { email: string; password: string; remember?: boolean }) =>
       login(email, password),
     onSuccess: (data, variables) => {
+      setAuth(data.user, data.access_token, data.refresh_token, variables.remember)
+      void qc.invalidateQueries({ queryKey: ['me'] })
+    },
+  })
+}
+
+/**
+ * Web 邮箱认证支持两步验证，质询期间保持登录状态不变。
+ * @returns 含正式会话或受限质询的登录 mutation
+ */
+export function useLoginWithMfa() {
+  const setAuth = useAuthStore((state) => state.setAuth)
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ email, password }: { email: string; password: string; remember?: boolean }) =>
+      loginWithMfa(email, password),
+    onSuccess: (data, variables) => {
+      if (isMfaRequired(data)) return
       setAuth(data.user, data.access_token, data.refresh_token, variables.remember)
       void qc.invalidateQueries({ queryKey: ['me'] })
     },

@@ -6,7 +6,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, Index, String, Uuid, func
+from sqlalchemy import JSON, BigInteger, DateTime, Index, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -48,4 +48,7 @@ class AuditEvent(Base):
     outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     detail: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    hash_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=2, server_default="1"
+    )
     hash: Mapped[str] = mapped_column(String(64), nullable=False)

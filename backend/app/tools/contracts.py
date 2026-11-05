@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
@@ -166,6 +167,11 @@ class ToolResult(BaseModel):
     error: ToolErrorPayload | None = None
 
 
+ALLOWED_TOOL_DOMAINS: ContextVar[list[str] | None] = ContextVar(
+    "allowed_tool_domains", default=None
+)
+
+
 class ToolContext:
     """为需要租户或数据库访问的工具提供受限执行上下文。"""
 
@@ -174,7 +180,9 @@ class ToolContext:
         *,
         user_id: uuid.UUID | None = None,
         db: AsyncSession | None = None,
+        allowed_domains: list[str] | None = None,
     ) -> None:
+        self.allowed_domains = allowed_domains
         self.user_id = user_id
         self.db = db
 

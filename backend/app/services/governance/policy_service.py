@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.agent_run import AgentRun
 from app.models.policy import PolicyScope, PolicyVersion
 from app.tools.contracts import ToolRisk, ToolSpec
 
@@ -104,6 +107,10 @@ def merge_rules(lower: dict[str, Any], upper: dict[str, Any]) -> dict[str, Any]:
             for sub, sub_value in (value or {}).items():
                 base[sub] = _min_or_none(base.get(sub), sub_value)
             merged[key] = base
+        elif key == "trace_content_level":
+            merged[key] = _rank_min_or_none(
+                merged.get(key), value, {"none": 0, "metadata": 1, "full": 2}
+            )
         else:
             merged[key] = value
     return merged
@@ -158,12 +165,66 @@ async def resolve(
             continue
         version = await latest_version(db, scope, *keys)
         if version is not None:
+            if validate_rules(version.rules or {}):
+                raise ValueError("POLICY_RULES_INVALID")
             rules = merge_rules(rules, version.rules or {})
             versions[scope.value] = version.id
     return EffectivePolicy(rules=rules, source_version_ids=versions)
 
 
-def tool_decision(spec: ToolSpec, policy: EffectivePolicy) -> tuple[bool, str | None]:
+async def for_run(db: AsyncSession, run: AgentRun) -> EffectivePolicy:
+    """严格消费已钉住的版本集合；旧 Run 首次执行时保存当前集合。"""
+    if run.policy_version_ids is None:
+        policy = await resolve(db, run.tenant_id, run.user_id, run.assistant_id)
+        run.policy_version_ids = policy.source_version_ids
+        await db.flush()
+        return policy
+    return await resolve_versions(
+        db, run.policy_version_ids, run.tenant_id, run.user_id, run.assistant_id
+    )
+
+
+async def resolve_versions(
+    db: AsyncSession,
+    versions: dict[str, int],
+    tenant_id: object | None,
+    user_id: object | None,
+    assistant_id: object | None = None,
+) -> EffectivePolicy:
+    """按归属和层级验证历史引用，缺失或越权引用一律拒绝。"""
+    expected = {
+        "platform": (None, None, None),
+        "tenant": (tenant_id, None, None),
+        "user": (tenant_id, user_id, None),
+        "assistant": (tenant_id, user_id, assistant_id),
+    }
+    if not isinstance(versions, dict) or set(versions) - set(expected):
+        raise ValueError("POLICY_VERSION_INVALID")
+    rules: dict[str, Any] = {}
+    for scope, keys in expected.items():
+        if scope not in versions:
+            continue
+        version_id = versions[scope]
+        if type(version_id) is not int or version_id <= 0:
+            raise ValueError("POLICY_VERSION_INVALID")
+        version = await db.get(PolicyVersion, version_id)
+        if (
+            version is None
+            or version.scope != scope
+            or (version.tenant_id, version.user_id, version.assistant_id) != keys
+            or validate_rules(version.rules)
+        ):
+            raise ValueError("POLICY_VERSION_INVALID")
+        rules = merge_rules(rules, version.rules)
+    return EffectivePolicy(rules, dict(versions))
+
+
+def tool_decision(
+    spec: ToolSpec,
+    policy: EffectivePolicy,
+    arguments: dict[str, object] | None = None,
+    execution_location: str | None = None,
+) -> tuple[bool, str | None]:
     """依据生效策略检查工具白名单、数据分级和风险上限。
 
     返回 (allowed, 拒绝码)；None 表示放行。
@@ -180,6 +241,27 @@ def tool_decision(spec: ToolSpec, policy: EffectivePolicy) -> tuple[bool, str | 
     if ceiling is not None and classification is not None:
         if _CLASS_RANK[classification] > _CLASS_RANK[ceiling]:
             return False, "DATA_CLASSIFICATION_DENIED"
+    regions = rules.get("allowed_data_regions")
+    location = execution_location or spec.execution_location
+    if regions is not None and "local" not in regions and location == "desktop":
+        return False, "DATA_REGION_DENIED"
+    if regions is not None and location == "mcp_remote":
+        return False, "DATA_REGION_UNKNOWN"
+    if regions is not None and location == "cloud" and "local" not in regions:
+        return False, "DATA_REGION_DENIED"
+    domains = rules.get("allowed_domains")
+    if domains is not None and (spec.name == "web_search" or "browser" in spec.tags):
+        return False, "DOMAIN_SCOPE_UNVERIFIABLE"
+    pending: list[object] = [arguments or {}]
+    while pending:
+        candidate = pending.pop()
+        if isinstance(candidate, dict):
+            pending.extend(candidate.values())
+        elif isinstance(candidate, list):
+            pending.extend(candidate)
+        elif isinstance(candidate, str) and candidate.startswith(("https://", "http://")):
+            if not domain_allowed(urlsplit(candidate).hostname or "", policy):
+                return False, "DOMAIN_DENIED"
     # 风险上限：超过 max_risk_without_approval 的工具需要审批（沿用既有 Approval 链路）
     max_risk = rules.get("max_risk_without_approval")
     if max_risk is not None and _RISK_RANK[spec.risk_level] > _RISK_RANK[max_risk]:
@@ -193,7 +275,7 @@ def domain_allowed(url_host: str, policy: EffectivePolicy) -> bool:
     allowed = policy.rules.get("allowed_domains")
     if allowed is None:
         return True
-    return url_host in allowed
+    return url_host.rstrip(".").lower() in {host.rstrip(".").lower() for host in allowed}
 
 
 def validate_rules(rules: dict[str, Any]) -> list[str]:
@@ -205,18 +287,44 @@ def validate_rules(rules: dict[str, Any]) -> list[str]:
             errors.append(f"未知策略键: {key}")
     for key in ("allowed_tools", "denied_tools", "allowed_domains", "allowed_data_regions"):
         value = rules.get(key)
-        if value is not None and not isinstance(value, list):
+        if value is not None and (
+            not isinstance(value, list) or any(not isinstance(v, str) or not v for v in value)
+        ):
             errors.append(f"{key} 必须是列表或 null")
     risk = rules.get("max_risk_without_approval")
-    if risk is not None and risk not in {r.value for r in RISK_ORDER}:
+    if risk is not None and (
+        not isinstance(risk, str) or risk not in {r.value for r in RISK_ORDER}
+    ):
         errors.append("max_risk_without_approval 非法")
     ceiling = rules.get("data_classification_ceiling")
     if ceiling is not None and ceiling not in DATA_CLASSIFICATION_LEVELS:
         errors.append("data_classification_ceiling 非法")
-    for group in ("budgets", "limits", "retention"):
+    groups = {
+        "budgets": {"max_tokens_per_run", "max_cost_cny_per_run"},
+        "limits": {"max_steps", "max_duration_seconds", "max_concurrency"},
+        "retention": {"conversations_days", "tool_log_days", "artifact_days"},
+    }
+    for group, keys in groups.items():
         value = rules.get(group)
         if value is not None and not isinstance(value, dict):
             errors.append(f"{group} 必须是对象或 null")
+        elif isinstance(value, dict):
+            for key, number in value.items():
+                if key not in keys:
+                    errors.append(f"未知策略键: {group}.{key}")
+                elif number is not None and (
+                    type(number) not in (int, float)
+                    or not math.isfinite(number)
+                    or number < 0
+                    or (
+                        key not in {"max_cost_cny_per_run", "max_duration_seconds"}
+                        and type(number) is not int
+                    )
+                ):
+                    errors.append(f"{group}.{key} 必须是非负有限数值")
+    trace = rules.get("trace_content_level")
+    if trace is not None and trace not in ("none", "metadata", "full"):
+        errors.append("trace_content_level 非法")
     return errors
 
 

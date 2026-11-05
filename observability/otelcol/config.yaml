@@ -1,0 +1,60 @@
+# OTel Collector 配置（Phase 8 可观测栈）
+# 接收后端 OTLP → traces 转发 Langfuse v3，指标以 Prometheus 格式暴露给 Prometheus 抓取。
+# 端口约定：4317 grpc / 4318 http（后端 SDK 指向 http://127.0.0.1:4318）、8889 Prometheus exporter。
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # 后端已做 attribute 白名单脱敏（observability/redaction.py），这里只做兜底丢弃：
+  # 任何含敏感键名的 span attribute 直接删除，防止漏网。
+  attributes/redact:
+    actions:
+      - action: delete
+        key: http.request.header.authorization
+      - action: delete
+        key: http.request.header.cookie
+      - action: delete
+        key: token
+      - action: delete
+        key: prompt
+      - action: delete
+        key: content
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+
+exporters:
+  otlphttp/langfuse:
+    # Langfuse v3 的 OTLP 端点；认证走环境变量（由 docker-compose.observability.yml 注入）
+    endpoint: ${env:LANGFUSE_OTLP_ENDPOINT}
+    headers:
+      Authorization: Basic ${env:LANGFUSE_OTLP_AUTH}
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [attributes/redact, batch]
+      exporters: [otlphttp/langfuse]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]
+  telemetry:
+    logs:
+      level: info

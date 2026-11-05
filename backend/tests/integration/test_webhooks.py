@@ -135,7 +135,7 @@ async def _create_assistant(client: AsyncClient, headers: dict[str, str]) -> str
     response = await client.post(
         "/api/v1/agent/assistants",
         headers=headers,
-        json={"name": "Webhook", "defaultModel": "deepseek-chat"},
+        json={"name": "Webhook", "defaultModel": "deepseek-v4-flash"},
     )
     assert response.status_code == 201
     return response.json()["id"]

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import DB, CurrentUser, TenantContext
+from app.core.config import settings
 from app.models.agent_run import AgentEvent, AgentRun, AgentRunStatus, AgentStep
 from app.models.approval import ApprovalRequest
 from app.models.assistant import Assistant
@@ -30,6 +31,7 @@ from app.schemas.agent import (
     AssistantResponse,
     AssistantUpdateRequest,
 )
+from app.services import rate_limit
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.approval_service import (
     ApprovalAlreadyDecidedError,
@@ -42,7 +44,6 @@ from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
 from app.services.assistant_service import ensure_default_assistant
 from app.services.governance import audit_service, model_registry_service
-from app.services.governance import policy_service as governance_policy
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import ToolRuntimeService
 from app.tools.builtin import build_phase6_registry
@@ -137,6 +138,18 @@ async def create_run(
 ) -> AgentRun:
     if not await is_agent_enabled_for(db, current_user):
         raise HTTPException(status_code=404, detail="Agent is unavailable")
+    try:
+        await rate_limit.enforce(
+            db,
+            surface="agent.run.create",
+            identity=str(current_user.id),
+            limit_per_minute=settings.agent_run_create_limit_per_minute,
+        )
+    except rate_limit.RateLimitExceededError as error:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "RATE_LIMITED", "message": "Run 创建过于频繁，请稍后再试"},
+        ) from error
     assistant = await _assistant(req.assistant_id, current_user.id, db)
     if req.conversation_id is not None:
         conversation = await db.scalar(
@@ -160,28 +173,24 @@ async def create_run(
             await _enqueue_run(current_user.id, existing.id)
             return existing
     requested_model = req.model or assistant.default_model
-    try:
-        actual_model, _fallback_reason = await model_registry_service.resolve_model(
-            db, requested_model, current_user
-        )
-    except model_registry_service.ModelGovernanceError as error:
-        raise HTTPException(
-            status_code=409, detail={"code": error.code, "message": str(error)}
-        ) from error
-    effective_policy = await governance_policy.resolve(db, ctx[0], current_user.id, assistant.id)
     run = AgentRun(
         user_id=current_user.id,
         tenant_id=ctx[0],
         assistant_id=assistant.id,
         goal=req.goal,
-        model=actual_model,
+        model=requested_model,
         requested_model=requested_model,
-        policy_version_ids=effective_policy.source_version_ids or None,
         conversation_id=req.conversation_id,
         parent_run_id=req.parent_run_id,
         max_steps=req.max_steps,
         idempotency_key=req.idempotency_key,
     )
+    try:
+        await model_registry_service.prepare_run(db, run, current_user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise HTTPException(
+            status_code=409, detail={"code": error.code, "message": str(error)}
+        ) from error
     db.add(run)
     try:
         await db.commit()

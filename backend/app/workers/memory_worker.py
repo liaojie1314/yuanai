@@ -98,6 +98,9 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 async def main() -> None:
     """启动独立记忆抽取 worker 进程。"""
 
+    from app.services.governance.heartbeat import start_heartbeat
+
+    await start_heartbeat("memory_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await MemoryWorker().run(stop_event)

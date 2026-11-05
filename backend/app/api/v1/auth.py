@@ -2,20 +2,22 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 
-from app.api.deps import DB, CurrentUser
-from app.core.security import decode_token
+from app.api.deps import DB, CurrentUser, MfaEnrollmentUser
 from app.models.user import User
 from app.schemas.auth import (
     AuthResponse,
+    AuthResult,
     ChangeEmailRequest,
     ChangePasswordRequest,
     DesktopOAuthExchangeRequest,
     GoogleNativeLoginRequest,
     LoginRequest,
+    MfaChallengeRequest,
+    MfaCodeRequest,
+    MfaEnableResponse,
+    MfaSetupResponse,
     RefreshRequest,
     RegisterRequest,
     ResetPasswordRequest,
@@ -27,7 +29,7 @@ from app.schemas.auth import (
     UserStatsResponse,
 )
 from app.services import auth_service, oauth_service, verify_code_service
-from app.services.governance import audit_service, mfa_service
+from app.services.governance import mfa_service
 from app.services.oauth_service import OAuthConfigError, OAuthFlowError
 from app.services.verify_code_service import Scene, VerifyCodeError
 
@@ -86,12 +88,14 @@ async def reset_password(req: ResetPasswordRequest, db: DB) -> dict[str, str]:
     return {"message": "密码已重置"}
 
 
-@router.post("/register", response_model=AuthResponse, status_code=201)
-async def register(req: RegisterRequest, db: DB) -> AuthResponse:
+@router.post("/register", response_model=AuthResult, status_code=201)
+async def register(req: RegisterRequest, db: DB) -> AuthResult:
     try:
         return await auth_service.register(req, db)
     except VerifyCodeError as e:
         raise HTTPException(400, {"code": e.code, "message": e.message}) from e
+    except auth_service.AuthError as e:
+        raise HTTPException(e.status_code, {"code": e.code, "message": str(e)}) from e
     except ValueError as e:
         code = str(e)
         if code == "EMAIL_OR_USERNAME_EXISTS":
@@ -100,9 +104,11 @@ async def register(req: RegisterRequest, db: DB) -> AuthResponse:
 
 
 @router.post("/login")
-async def login(req: LoginRequest, db: DB) -> AuthResponse | dict[str, object]:
+async def login(req: LoginRequest, db: DB) -> AuthResult:
     try:
         return await auth_service.login(req.email, req.password, db)
+    except auth_service.AuthError as e:
+        raise HTTPException(e.status_code, {"code": e.code, "message": str(e)}) from e
     except ValueError as e:
         raise HTTPException(
             401, {"code": "AUTH_INVALID_CREDENTIALS", "message": "邮箱或密码错误"}
@@ -114,6 +120,8 @@ async def refresh(req: RefreshRequest, db: DB) -> dict[str, str]:
     try:
         access_token = await auth_service.refresh_token(req.refresh_token, db)
         return {"access_token": access_token, "token_type": "bearer"}
+    except auth_service.AuthError as e:
+        raise HTTPException(e.status_code, {"code": e.code, "message": str(e)}) from e
     except ValueError as e:
         raise HTTPException(
             401, {"code": "AUTH_TOKEN_INVALID", "message": "Refresh token 无效"}
@@ -354,6 +362,10 @@ async def github_callback(
             oauth_service.build_frontend_error_redirect(e.code, e.message),
             status_code=302,
         )
+    except auth_service.AuthError as e:
+        return RedirectResponse(
+            oauth_service.build_frontend_error_redirect(e.code, str(e)), status_code=302
+        )
     return RedirectResponse(
         await oauth_service.build_platform_redirect(resp, platform), status_code=302
     )
@@ -413,13 +425,17 @@ async def google_callback(
             oauth_service.build_frontend_error_redirect(e.code, e.message),
             status_code=302,
         )
+    except auth_service.AuthError as e:
+        return RedirectResponse(
+            oauth_service.build_frontend_error_redirect(e.code, str(e)), status_code=302
+        )
     return RedirectResponse(
         await oauth_service.build_platform_redirect(resp, platform), status_code=302
     )
 
 
-@router.post("/google/native", response_model=AuthResponse)
-async def google_native_login(req: GoogleNativeLoginRequest, db: DB) -> AuthResponse:
+@router.post("/google/native", response_model=AuthResult)
+async def google_native_login(req: GoogleNativeLoginRequest, db: DB) -> AuthResult:
     """原生 Google Sign-In：用移动端 SDK 返回的 id_token 换本站 JWT。
 
     服务端经 `oauth_service.verify_google_id_token` 校验 id_token 的签名、
@@ -430,6 +446,8 @@ async def google_native_login(req: GoogleNativeLoginRequest, db: DB) -> AuthResp
         return await oauth_service.complete_google_native_login(req.id_token, db)
     except OAuthConfigError as e:
         raise HTTPException(503, {"code": "OAUTH_NOT_CONFIGURED", "message": str(e)}) from e
+    except auth_service.AuthError as e:
+        raise HTTPException(e.status_code, {"code": e.code, "message": str(e)}) from e
     except OAuthFlowError as e:
         # 网络问题归 503（服务端可重试）；邮箱不可用是请求内容问题 → 400；
         # 其余一律是客户端提交的 id_token 不可信 → 401。
@@ -438,9 +456,12 @@ async def google_native_login(req: GoogleNativeLoginRequest, db: DB) -> AuthResp
 
 
 @router.post("/desktop/exchange", response_model=AuthResponse)
-async def exchange_desktop_oauth_code(req: DesktopOAuthExchangeRequest) -> AuthResponse:
+async def exchange_desktop_oauth_code(req: DesktopOAuthExchangeRequest, db: DB) -> AuthResponse:
     """消费桌面 OAuth 一次性授权码并返回登录会话。"""
-    resp = await oauth_service.exchange_desktop_auth_code(req.code)
+    try:
+        resp = await oauth_service.exchange_desktop_auth_code(req.code, db)
+    except auth_service.AuthError as e:
+        raise HTTPException(e.status_code, {"code": e.code, "message": str(e)}) from e
     if resp is None:
         raise HTTPException(
             400,
@@ -449,94 +470,50 @@ async def exchange_desktop_oauth_code(req: DesktopOAuthExchangeRequest) -> AuthR
     return resp
 
 
-class MfaChallengeRequest(BaseModel):
-    """两步登录质询请求体。"""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    mfa_token: str = Field(alias="mfaToken")
-    code: str = Field(min_length=6, max_length=12)
-
-
-class MfaSetupResponse(BaseModel):
-    """MFA 绑定初始化响应：扫码用 otpauth URI。"""
-
-    otpauth_uri: str = Field(alias="otpauthUri")
-    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
-
-
-class MfaEnableResponse(BaseModel):
-    """MFA 启用响应：恢复码明文仅此一次返回。"""
-
-    recovery_codes: list[str] = Field(alias="recoveryCodes")
-    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
-
-
 @router.post("/mfa/setup", response_model=MfaSetupResponse)
-async def mfa_setup(current_user: CurrentUser, db: DB) -> MfaSetupResponse:
-    """生成新的 TOTP 密钥，返回扫码 URI。"""
-
-    _, uri = await mfa_service.begin_enrollment(db, current_user)
-    return MfaSetupResponse(otpauthUri=uri)
+async def mfa_setup(current_user: MfaEnrollmentUser, db: DB) -> MfaSetupResponse:
+    """生成尚未启用的绑定信息；受限令牌不能访问其他业务接口。"""
+    try:
+        secret, uri = await mfa_service.begin_enrollment(db, current_user)
+    except mfa_service.MfaError as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
+    return MfaSetupResponse(secret=secret, otpauth_uri=uri)
 
 
 @router.post("/mfa/verify", response_model=MfaEnableResponse)
 async def mfa_verify(
-    req: MfaChallengeRequest, current_user: CurrentUser, db: DB
+    req: MfaCodeRequest, current_user: MfaEnrollmentUser, db: DB
 ) -> MfaEnableResponse:
-    """校验首码并启用 MFA，发放一次性恢复码。"""
-
+    """校验一次性首码，返回恢复码与完成 MFA 的正式会话。"""
     try:
-        codes = await mfa_service.verify_and_enable(db, current_user, req.code)
-    except mfa_service.MfaError as e:
-        raise HTTPException(409, {"code": e.code, "message": str(e)}) from e
-    await audit_service.record(
-        db,
-        action="auth.mfa.enabled",
-        actor=current_user,
-        tenant_id=current_user.tenant_id,
-        resource_type="user",
-        resource_id=str(current_user.id),
-        outcome="success",
-    )
-    await db.commit()
-    return MfaEnableResponse(recoveryCodes=codes)
+        codes, session = await auth_service.complete_mfa_enrollment(current_user, req.code, db)
+    except (mfa_service.MfaError, auth_service.AuthError) as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
+    return MfaEnableResponse(recovery_codes=codes, auth=session)
 
 
 @router.post("/mfa/challenge", response_model=AuthResponse)
 async def mfa_challenge(req: MfaChallengeRequest, db: DB) -> AuthResponse:
-    """两步登录质询：校验 TOTP/恢复码后发放正式 token 对。"""
-
-    payload = decode_token(req.mfa_token)
-    if payload.get("type") != "mfa":
-        raise HTTPException(401, {"code": "MFA_TOKEN_INVALID", "message": "质询令牌无效"})
-    user = await db.get(User, uuid.UUID(str(payload["sub"])))
-    if user is None or not user.mfa_enabled:
-        raise HTTPException(401, {"code": "MFA_NOT_ENROLLED", "message": "MFA 未启用"})
+    """验证质询令牌和 TOTP 或恢复码，成功后返回正式会话。"""
     try:
-        await mfa_service.challenge(db, user, req.code)
-    except mfa_service.MfaError as e:
-        await audit_service.record(
-            db,
-            action="auth.mfa.challenge",
-            actor=user,
-            tenant_id=user.tenant_id,
-            resource_type="user",
-            resource_id=str(user.id),
-            outcome="failure",
-            detail={"reason": e.code},
-        )
-        await db.commit()
-        raise HTTPException(401, {"code": e.code, "message": str(e)}) from e
-    return await auth_service.build_auth_response(user, db, audit_action="auth.login.mfa")
+        return await auth_service.complete_mfa_login(req.mfa_token, req.code, db)
+    except (mfa_service.MfaError, auth_service.AuthError) as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
 
 
 @router.delete("/mfa", status_code=204)
-async def mfa_disable(req: MfaChallengeRequest, current_user: CurrentUser, db: DB) -> Response:
-    """校验有效 TOTP 码后关闭 MFA。"""
-
+async def mfa_disable(req: MfaCodeRequest, current_user: CurrentUser, db: DB) -> Response:
+    """消费有效且未使用的 TOTP 后关闭普通用户 MFA。"""
     try:
         await mfa_service.disable(db, current_user, req.code)
-    except mfa_service.MfaError as e:
-        raise HTTPException(409, {"code": e.code, "message": str(e)}) from e
+    except mfa_service.MfaError as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
     return Response(status_code=204)

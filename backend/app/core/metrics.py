@@ -195,3 +195,21 @@ AGENT_ESTIMATED_COST_USD: Final = Counter(
 GOV_REDACTION_DROPPED_TOTAL: Final = Counter(
     "gov_redaction_dropped_total", "Trace attribute 白名单外被丢弃的键计数", ("key",)
 )
+
+
+# 审计事件速率（按动作与结果）
+GOV_AUDIT_EVENTS_TOTAL = Counter("gov_audit_events_total", "审计事件计数", ("action", "outcome"))
+# 策略拒绝（按拒绝码）
+GOV_POLICY_DENIES_TOTAL = Counter("gov_policy_denies_total", "策略拒绝计数", ("rule",))
+# 预算硬上限拦截（按作用域）
+GOV_BUDGET_BLOCKS_TOTAL = Counter("gov_budget_blocks_total", "预算拦截计数", ("scope",))
+# kill switch 动作（按目标类型）
+GOV_KILL_SWITCH_ACTIONS_TOTAL = Counter(
+    "gov_kill_switch_actions_total", "熔断动作计数", ("target",)
+)
+# 限流触发（按入口面）
+GOV_RATE_LIMITED_TOTAL = Counter("gov_rate_limited_total", "限流触发计数", ("surface",))
+# redaction 丢弃的非白名单 span attribute 计数（无标签，避免高基数）
+GOV_REDACTION_DROPPED_TOTAL = Counter("gov_redaction_dropped_total", "脱敏丢弃计数", ())
+# DLQ 入队（按来源）
+GOV_DLQ_TOTAL = Counter("gov_dlq_total", "死信入队计数", ("reason",))

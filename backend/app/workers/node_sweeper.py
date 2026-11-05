@@ -64,6 +64,9 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 async def main() -> None:
     """启动节点清扫器进程。"""
 
+    from app.services.governance.heartbeat import start_heartbeat
+
+    await start_heartbeat("node_sweeper")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await NodeSweeper().run(stop_event)

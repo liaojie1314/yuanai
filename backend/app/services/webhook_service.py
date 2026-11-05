@@ -46,6 +46,7 @@ from app.services.automation_service import (
     enqueue_claimed_runs,
     get_automation,
 )
+from app.services.governance import model_registry_service
 from app.services.secret_store import (
     SecretStoreUnavailableError,
     TenantSecretStore,
@@ -490,6 +491,13 @@ async def _trigger_run(
         max_steps=automation.max_steps,
         idempotency_key=key,
     )
+    user = await db.get(User, automation.user_id)
+    if user is None:
+        raise AgentUnavailableError("AGENT_UNAVAILABLE")
+    try:
+        await model_registry_service.prepare_run(db, agent_run, user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise AgentUnavailableError(error.code) from error
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=automation.user_id,

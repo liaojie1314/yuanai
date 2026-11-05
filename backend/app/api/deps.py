@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.user import User
+from app.services import auth_service
 from app.services.governance.mfa_service import admin_role_required_mfa
 from app.services.governance.rbac_service import PERMISSIONS, has_permission
 
@@ -39,27 +40,39 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "AUTH_TOKEN_INVALID", "message": "用户不存在"},
         )
-    # 运营停用的账户立即失效：即使 access token 未过期也拒绝
-    if not user.is_active:
+    try:
+        auth_service.validate_session(user, payload)
+    except auth_service.AuthError as error:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_ACCOUNT_DISABLED", "message": "账户已被停用"},
-        )
-    session_issued_at = payload.get("session_issued_at")
-    if user.password_changed_at and (
-        not isinstance(session_issued_at, (int, float))
-        or isinstance(session_issued_at, bool)
-        or session_issued_at < user.password_changed_at.timestamp()
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_TOKEN_REVOKED", "message": "登录状态已失效，请重新登录"},
-        )
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 DB = Annotated[AsyncSession, Depends(get_db)]
+
+
+async def get_mfa_enrollment_user(
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)], db: DB
+) -> User:
+    """绑定入口允许受限首次绑定令牌；普通会话仍经完整认证边界。"""
+    try:
+        payload = decode_token(credentials.credentials)
+        if payload.get("type") == "mfa_enrollment":
+            return await auth_service.resolve_mfa_user(credentials.credentials, db, enrollment=True)
+    except auth_service.AuthError as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": str(error)}
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            401, {"code": "MFA_TOKEN_INVALID", "message": "安全验证已过期或无效，请重新登录"}
+        ) from error
+    return await get_current_user(credentials, db)
+
+
+MfaEnrollmentUser = Annotated[User, Depends(get_mfa_enrollment_user)]
 
 # 租户上下文三元组：(tenant_id, user_id, role)，由 get_current_user 派生。
 # service 层签名显式接收它，写入路径统一从这里取 tenant_id。

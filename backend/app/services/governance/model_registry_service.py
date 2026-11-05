@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.model_config import CircuitState, ModelConfig, ModelPrice
+from app.models.agent_run import AgentRun
+from app.models.model_config import PRICE_KINDS, CircuitState, ModelConfig, ModelPrice
 from app.models.user import User
 from app.services.ai_service import AVAILABLE_MODELS
-from app.services.governance import flag_service
+from app.services.governance import flag_service, policy_service
 
 
 class ModelGovernanceError(Exception):
@@ -54,6 +56,8 @@ async def effective_models(db: AsyncSession, user: User | None = None) -> list[d
     result: list[dict[str, Any]] = []
     for item in AVAILABLE_MODELS:
         key = str(item["id"])
+        if await flag_service.enabled(db, f"model.{key}.disabled", user):
+            continue
         cfg = configs.get(key)
         if cfg is not None:
             if not cfg.enabled or cfg.circuit_state == CircuitState.open.value:
@@ -97,6 +101,7 @@ async def price_for(
     ).scalar_one_or_none()
     if row is None:
         return None
+    validate_prices(row.prices)
     prices = dict(row.prices)
     return {
         kind: prices.get(kind)
@@ -112,7 +117,11 @@ async def check_model_available(db: AsyncSession, model_key: str, user: User | N
     if await flag_service.enabled(db, f"model.{model_key}.disabled", user):
         raise ModelGovernanceError("MODEL_DISABLED", model_key)
     cfg = (
-        await db.execute(select(ModelConfig).where(ModelConfig.model_key == model_key))
+        await db.execute(
+            select(ModelConfig)
+            .where(ModelConfig.model_key == model_key)
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if cfg is not None:
         if not cfg.enabled:
@@ -124,7 +133,11 @@ async def check_model_available(db: AsyncSession, model_key: str, user: User | N
 
 
 async def resolve_model(
-    db: AsyncSession, requested: str, user: User | None = None
+    db: AsyncSession,
+    requested: str,
+    user: User | None = None,
+    *,
+    policy: policy_service.EffectivePolicy | None = None,
 ) -> tuple[str, str | None]:
     """解析用户请求的模型：不可用且配置了能力对齐的 fallback 时改道，否则抛错。
 
@@ -133,6 +146,7 @@ async def resolve_model(
 
     try:
         await check_model_available(db, requested, user)
+        await check_region(db, requested, policy)
         return requested, None
     except ModelGovernanceError as error:
         requested_spec = code_catalog(requested)
@@ -148,6 +162,7 @@ async def resolve_model(
         if fallback_spec is None or not capability_compatible(requested_spec, fallback_spec):
             raise
         await check_model_available(db, fallback_key, user)
+        await check_region(db, fallback_key, policy, require_known=True)
         return fallback_key, f"{error.code}:FallbackTo:{fallback_key}"
 
 
@@ -181,10 +196,68 @@ async def _ensure_config(db: AsyncSession, model_key: str, updated_by: str) -> M
     """取或建配置行（首次治理某模型时懒建）。"""
 
     cfg = (
-        await db.execute(select(ModelConfig).where(ModelConfig.model_key == model_key))
+        await db.execute(
+            select(ModelConfig)
+            .where(ModelConfig.model_key == model_key)
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if cfg is None:
         cfg = ModelConfig(model_key=model_key, updated_by=updated_by)
         db.add(cfg)
         await db.flush()
     return cfg
+
+
+async def check_region(
+    db: AsyncSession,
+    model: str,
+    policy: policy_service.EffectivePolicy | None,
+    *,
+    require_known: bool = False,
+) -> None:
+    """回退或显式区域约束必须有已配置区域，未知供应商位置不能视为本地。"""
+    config = await db.get(ModelConfig, model, populate_existing=True)
+    region = config.data_region if config else None
+    configured = policy is not None and "allowed_data_regions" in policy.rules
+    if not require_known and not configured:
+        return
+    allowed = policy.rules.get("allowed_data_regions", ["local"]) if policy else ["local"]
+    if region is None or (allowed is not None and region not in allowed):
+        raise ModelGovernanceError("MODEL_REGION_DENIED", model)
+
+
+def validate_prices(prices: dict[str, float | None]) -> None:
+    """价格服务入口拒绝未知键及负值、非有限数或错误类型。"""
+    if set(prices) - set(PRICE_KINDS):
+        raise ValueError("MODEL_PRICE_INVALID")
+    for value in prices.values():
+        if value is not None and (
+            type(value) not in (int, float) or not math.isfinite(value) or value < 0
+        ):
+            raise ValueError("MODEL_PRICE_INVALID")
+
+
+async def prepare_run(db: AsyncSession, run: AgentRun, user: User) -> None:
+    """所有创建入口统一钉策略、解析模型并保存改道原因与历史价格。"""
+    if await flag_service.agent_paused(db, user):
+        raise ModelGovernanceError("AGENT_PAUSED", run.model)
+    policy = await policy_service.resolve(db, run.tenant_id, run.user_id, run.assistant_id)
+    requested = run.requested_model or run.model
+    try:
+        actual, reason = await resolve_model(db, requested, user, policy=policy)
+    except ModelGovernanceError as error:
+        await flag_service.record_denial(
+            db,
+            kind="policy_denied",
+            user=user,
+            subject_type="model",
+            subject_id=requested,
+            code=error.code,
+        )
+        raise
+    run.requested_model = requested
+    run.model = actual
+    run.model_route_reason = reason
+    run.policy_version_ids = policy.source_version_ids
+    run.model_prices = await price_for(db, actual)

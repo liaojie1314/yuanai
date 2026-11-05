@@ -22,14 +22,12 @@ from app.models.user import User
 from app.observability.tracing import extract_queue_context
 from app.observability.tracing import setup as setup_tracing
 from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
-from app.services.agent.errors import AgentErrorCode
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import (
     LEASE_RENEW_INTERVAL_SECONDS,
     AgentQueue,
     QueueItem,
 )
-from app.services.governance import budget_service
 from app.services.memory_queue import enqueue_extraction
 from app.services.persona_service import build_persona_fragment
 from app.tools.builtin import build_phase6_registry
@@ -126,18 +124,13 @@ async def _execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
             run.error_message = "Run owner no longer exists"
             await db.commit()
             return
-        automation = await budget_service.automation_for_run(db, run.id)
-        try:
-            await budget_service.check_budget_gate(db, user, automation)
-        except budget_service.BudgetExceededError as error:
-            run.status = AgentRunStatus.waiting_budget
-            run.error_code = AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED
-            run.error_message = str(error)
-            await db.commit()
-            return
-        max_tokens, max_cost_cny, max_duration = await budget_service.effective_budgets(
-            db, user, automation
-        )
+        from decimal import Decimal
+
+        from app.core.config import settings
+
+        max_tokens = settings.agent_default_max_tokens
+        max_cost_cny = Decimal(str(settings.agent_default_max_cost_cny))
+        max_duration = float(settings.agent_default_max_duration_seconds)
         coordinator = AgentCoordinator(
             tool_registry=build_phase6_registry(),
             event_store=EventStore(queue=AgentQueue(redis_client)),

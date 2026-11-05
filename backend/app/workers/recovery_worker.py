@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import signal
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.metrics import AGENT_RECOVERY_TOTAL
 from app.core.redis import redis_client
 from app.models.agent_run import AgentRun, AgentRunStatus
+from app.models.safety_event import SafetySeverity
+from app.services.agent.errors import AgentErrorCode
 from app.services.agent.queue import AgentQueue
 from app.services.agent.state_machine import RunStateMachine
+from app.services.governance.flag_service import record_safety_event
+from app.services.governance.gov_metrics import GOV_DLQ_TOTAL
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +48,7 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
     """预算窗口重置后，waiting_budget 的 Run 复核预算并转回 queued。"""
 
     from app.models.user import User
-    from app.services.governance import budget_service
+    from app.services.governance import budget_service, flag_service, policy_service
 
     async with AsyncSessionLocal() as session:
         async with session.begin():
@@ -52,15 +58,65 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
                 .with_for_update()
             )
             run = result.scalar_one_or_none()
-            if run is None or run.status is not AgentRunStatus.waiting_budget:
+            if run is None or run.status not in {
+                AgentRunStatus.waiting_budget,
+                AgentRunStatus.waiting_input,
+            }:
                 return False
             user = await session.get(User, run.user_id)
-            if user is None:
+            if user is None or await flag_service.agent_paused(session, user):
                 return False
+            if run.reserved_tokens or run.reserved_cost_cny:
+                return False
+            try:
+                policy = await policy_service.for_run(session, run)
+            except ValueError:
+                return False
+            if run.status is AgentRunStatus.waiting_input:
+                if run.error_message not in {
+                    "AGENT_PAUSED",
+                    "MODEL_DISABLED",
+                    "MODEL_CIRCUIT_OPEN",
+                    "MODEL_GRAY_EXCLUDED",
+                    "MODEL_REGION_DENIED",
+                }:
+                    return False
+                from app.services.governance import model_registry_service
+
+                try:
+                    await model_registry_service.check_model_available(session, run.model, user)
+                    await model_registry_service.check_region(session, run.model, policy)
+                except model_registry_service.ModelGovernanceError:
+                    return False
             automation = await budget_service.automation_for_run(session, run.id)
             try:
                 await budget_service.check_budget_gate(session, user, automation)
             except budget_service.BudgetExceededError:
+                return False
+            tokens, cost, _ = await budget_service.effective_budgets(
+                session, user, automation, policy=policy, run=run
+            )
+            if (tokens is not None and tokens <= 0) or (cost is not None and cost <= 0):
+                return False
+            if run.model_prices is None:
+                from app.services.governance import model_registry_service
+
+                run.model_prices = await model_registry_service.price_for(
+                    session, run.model, at=run.created_at
+                ) or await model_registry_service.price_for(session, run.model)
+            if (
+                not run.model_prices
+                or run.model_prices.get("input") is None
+                or run.model_prices.get("output") is None
+            ):
+                return False
+            from app.services.governance import cost_service, model_registry_service
+
+            model_spec = model_registry_service.code_catalog(run.model)
+            bound = model_spec.get("context_length") if model_spec else None
+            if type(bound) is not int or bound <= 0 or (tokens is not None and tokens <= bound):
+                return False
+            if cost is not None and cost_service.estimate_cny(run.model_prices, bound, 1) > cost:
                 return False
             run.status = AgentRunStatus.queued
     await AgentQueue(redis_client).enqueue(tenant_id, run_id)
@@ -73,7 +129,19 @@ async def _list_waiting_budget_runs() -> AsyncIterator[tuple[uuid.UUID, uuid.UUI
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             select(AgentRun.user_id, AgentRun.id).where(
-                AgentRun.status == AgentRunStatus.waiting_budget
+                or_(
+                    AgentRun.status == AgentRunStatus.waiting_budget,
+                    (AgentRun.status == AgentRunStatus.waiting_input)
+                    & AgentRun.error_message.in_(
+                        [
+                            "AGENT_PAUSED",
+                            "MODEL_DISABLED",
+                            "MODEL_CIRCUIT_OPEN",
+                            "MODEL_GRAY_EXCLUDED",
+                            "MODEL_REGION_DENIED",
+                        ]
+                    ),
+                )
             )
         )
         for tenant_id, run_id in result.all():
@@ -81,7 +149,11 @@ async def _list_waiting_budget_runs() -> AsyncIterator[tuple[uuid.UUID, uuid.UUI
 
 
 async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
-    """锁定 Run，确认状态后迁移到 queued 并重新入队。"""
+    """锁定 Run，确认状态后迁移到 queued 并重新入队。
+
+    重投超过上限的 Run 不再无限循环：置 failed、推入死信队列并落安全事件，
+    副作用状态由人工对账处理。
+    """
 
     async with AsyncSessionLocal() as session:
         async with session.begin():
@@ -95,6 +167,37 @@ async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
                 AgentRunStatus.running,
                 AgentRunStatus.queued,
             }:
+                return
+            try:
+                count = await redis_client.incr(f"agent:reenqueue:{run_id}")
+                await redis_client.expire(f"agent:reenqueue:{run_id}", 86400)
+            except Exception:  # noqa: BLE001 - Redis 故障时退回直接重投
+                count = 1
+            if count > settings.agent_max_reenqueue:
+                run.status = AgentRunStatus.failed
+                run.error_code = AgentErrorCode.AGENT_REENQUEUE_EXCEEDED
+                run.error_message = "重投次数超过上限，转入死信队列"
+                await record_safety_event(
+                    session,
+                    kind="dlq",
+                    severity=SafetySeverity.warning,
+                    user_id=tenant_id,
+                    subject_type="agent_run",
+                    subject_id=str(run_id),
+                    detail={"reenqueue": count},
+                )
+                GOV_DLQ_TOTAL.inc(reason="max_reenqueue")
+                await redis_client.rpush(
+                    "agent:dlq",
+                    json.dumps(
+                        {
+                            "user_id": str(tenant_id),
+                            "run_id": str(run_id),
+                            "error_code": AgentErrorCode.AGENT_REENQUEUE_EXCEEDED.value,
+                            "requeued": count,
+                        }
+                    ),
+                )
                 return
             if run.status is AgentRunStatus.running:
                 machine = RunStateMachine(run.status)
@@ -177,6 +280,9 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 async def main() -> None:
     """启动独立恢复 worker 进程。"""
 
+    from app.services.governance.heartbeat import start_heartbeat
+
+    await start_heartbeat("recovery_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await RecoveryWorker(AgentQueue(redis_client)).run(stop_event)

@@ -76,6 +76,9 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 async def main() -> None:
     """启动自动化调度器进程。"""
 
+    from app.services.governance.heartbeat import start_heartbeat
+
+    await start_heartbeat("automation_scheduler")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await AutomationScheduler().run(stop_event)
