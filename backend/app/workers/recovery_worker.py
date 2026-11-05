@@ -9,13 +9,13 @@ import signal
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.metrics import AGENT_RECOVERY_TOTAL
 from app.core.redis import redis_client
-from app.models.agent_run import AgentRun, AgentRunStatus
+from app.models.agent_run import AgentRun, AgentRunStatus, AgentStep, AgentStepKind
 from app.models.safety_event import SafetySeverity
 from app.services.agent.errors import AgentErrorCode
 from app.services.agent.queue import AgentQueue
@@ -93,9 +93,26 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
                 await budget_service.check_budget_gate(session, user, automation)
             except budget_service.BudgetExceededError:
                 return False
-            tokens, cost, _ = await budget_service.effective_budgets(
+            tokens, cost, max_duration = await budget_service.effective_budgets(
                 session, user, automation, policy=policy, run=run
             )
+            elapsed = await session.scalar(
+                select(
+                    func.coalesce(
+                        func.sum(
+                            func.extract("epoch", AgentStep.finished_at - AgentStep.started_at)
+                        ),
+                        0,
+                    )
+                ).where(
+                    AgentStep.run_id == run.id,
+                    AgentStep.kind.in_([AgentStepKind.model, AgentStepKind.tool]),
+                    AgentStep.started_at.is_not(None),
+                    AgentStep.finished_at.is_not(None),
+                )
+            )
+            if float(elapsed or 0) >= max_duration:
+                return False
             if (tokens is not None and tokens <= 0) or (cost is not None and cost <= 0):
                 return False
             if run.model_prices is None:
@@ -116,7 +133,13 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
             bound = model_spec.get("context_length") if model_spec else None
             if type(bound) is not int or bound <= 0 or (tokens is not None and tokens <= bound):
                 return False
-            if cost is not None and cost_service.estimate_cny(run.model_prices, bound, 1) > cost:
+            if (
+                cost is not None
+                and cost_service.estimate_cny(
+                    cost_service.text_reservation_prices(run.model_prices), bound, 1
+                )
+                > cost
+            ):
                 return False
             run.status = AgentRunStatus.queued
     await AgentQueue(redis_client).enqueue(tenant_id, run_id)

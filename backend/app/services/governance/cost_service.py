@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 from app.core.config import settings
 
@@ -32,7 +32,7 @@ def estimate_cny(
         cost += Decimal(str(input_price)) * Decimal(input_tokens) / _PER_MTOK
     if output_price is not None and output_tokens:
         cost += Decimal(str(output_price)) * Decimal(output_tokens) / _PER_MTOK
-    return cost
+    return cost.quantize(Decimal("0.000000001"), rounding=ROUND_CEILING)
 
 
 def cny_to_usd_metrics(cost_cny: Decimal) -> float:
@@ -91,4 +91,4 @@ def usage_cost_cny(
         if type(detail) is not int or detail < 0 or detail > total:
             raise ValueError("用量明细无效")
         cost += (base_rate * (total - detail) + special_rate * detail) / _PER_MTOK
-    return cost
+    return cost.quantize(Decimal("0.000000001"), rounding=ROUND_CEILING)

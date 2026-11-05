@@ -6,13 +6,13 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.agent_run import AgentModelCall, AgentRun
+from app.models.agent_run import AgentModelCall, AgentRun, AgentRunStatus
 from app.models.automation import Automation, AutomationRun
 from app.models.budget import UserBudget
 from app.models.model_config import ModelConfig
@@ -40,6 +40,24 @@ class WindowSpend:
     cost_cny: Decimal
 
 
+async def run_spend(db: AsyncSession, run: AgentRun) -> WindowSpend:
+    """单 Run 限额使用逐调用账本的精度，旧 Run 无账本时才读取兼容汇总。"""
+    row = (
+        await db.execute(
+            select(
+                func.count(AgentModelCall.id),
+                func.coalesce(func.sum(AgentModelCall.tokens), 0),
+                func.coalesce(func.sum(AgentModelCall.cost_cny), 0),
+            ).where(AgentModelCall.run_id == run.id)
+        )
+    ).one()
+    if row[0]:
+        return WindowSpend(int(row[1]), Decimal(row[2]))
+    return WindowSpend(
+        (run.input_tokens or 0) + (run.output_tokens or 0), run.estimated_cost_cny or Decimal("0")
+    )
+
+
 async def effective_budgets(
     db: AsyncSession,
     user: User,
@@ -52,8 +70,8 @@ async def effective_budgets(
     budget = await db.get(UserBudget, str(user.id), populate_existing=True)
     monthly = await window_spend(db, user.id, default_month_start())
     daily = await window_spend(db, user.id, default_day_start())
-    spent_tokens = (run.input_tokens or 0) + (run.output_tokens or 0) if run else 0
-    spent_cost = (run.estimated_cost_cny or Decimal("0")) if run else Decimal("0")
+    spent = await run_spend(db, run) if run else WindowSpend(0, Decimal("0"))
+    spent_tokens, spent_cost = spent.tokens, spent.cost_cny
     tokens = [settings.agent_default_max_tokens - spent_tokens]
     costs = [Decimal(str(settings.agent_default_max_cost_cny)) - spent_cost]
     duration = float(settings.agent_default_max_duration_seconds)
@@ -292,14 +310,32 @@ async def reserve_model_call(
     """调用前在用户锁内持久预留最大支出，返回上游输出 token 上限。"""
     from app.services.governance import cost_service
 
-    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    if run.user_id != user.id:
+        raise BudgetExceededError("reservation_owner", "预留归属不匹配")
+    with db.no_autoflush:
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+        await db.refresh(
+            run,
+            [
+                "status",
+                "input_tokens",
+                "output_tokens",
+                "estimated_cost_cny",
+                "reserved_tokens",
+                "reserved_cost_cny",
+            ],
+        )
+    if run.status in {AgentRunStatus.succeeded, AgentRunStatus.failed, AgentRunStatus.cancelled}:
+        raise BudgetExceededError("run_not_executable", "Run 已结束")
     if (run.reserved_tokens or 0) or (run.reserved_cost_cny or 0):
         raise BudgetExceededError("usage_unconfirmed", "等待供应商用量核对")
     concurrency = (policy.rules.get("limits") or {}).get("max_concurrency") if policy else None
     if concurrency is not None:
         active = await db.scalar(
             select(func.count(AgentRun.id)).where(
-                AgentRun.user_id == user.id, AgentRun.id != run.id, AgentRun.reserved_tokens > 0
+                AgentRun.user_id == user.id,
+                AgentRun.id != run.id,
+                or_(AgentRun.reserved_tokens > 0, AgentRun.status == AgentRunStatus.running),
             )
         )
         if (active or 0) >= concurrency:
@@ -308,10 +344,13 @@ async def reserve_model_call(
     await check_budget_gate(db, user, automation)
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
     tokens, cost, _ = await effective_budgets(db, user, automation, policy=policy, run=run)
+    spent = await run_spend(db, run)
     if max_tokens is not None:
-        tokens = min(tokens or 0, max_tokens - (run.input_tokens or 0) - (run.output_tokens or 0))
+        tokens = min(tokens or 0, max_tokens - spent.tokens)
     if max_cost_cny is not None:
-        cost = min(cost or Decimal("0"), max_cost_cny - (run.estimated_cost_cny or Decimal("0")))
+        cost = min(cost or Decimal("0"), max_cost_cny - spent.cost_cny)
+    if cost is not None:
+        cost = cost.quantize(Decimal("0.000000001"), rounding=ROUND_FLOOR)
     model_config = await db.get(ModelConfig, run.model, populate_existing=True)
     if model_config is not None and model_config.daily_token_limit is not None:
         model_key = int(hashlib.sha1(f"model-budget:{run.model}".encode()).hexdigest()[:12], 16)
@@ -352,6 +391,7 @@ async def reserve_model_call(
                 created_at=run.created_at,
             )
         )
+    run.status = AgentRunStatus.running
     run.reserved_tokens = input_bound + output
     run.reserved_cost_cny = cost_service.estimate_cny(reserve_prices, input_bound, output)
     db.add(

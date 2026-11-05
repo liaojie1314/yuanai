@@ -207,10 +207,12 @@ class AgentCoordinator:
         """运行一次 bounded loop，并记录本次片段的运行指标。"""
 
         started = time.monotonic()
-        self._elapsed_before = (
-            max(0.0, (datetime.now(UTC) - run.started_at).total_seconds())
-            if run.started_at
-            else 0.0
+        self._elapsed_before = sum(
+            max(0.0, (step.finished_at - step.started_at).total_seconds())
+            for step in run.steps
+            if step.kind in {AgentStepKind.model, AgentStepKind.tool}
+            and step.started_at is not None
+            and step.finished_at is not None
         )
         if run.started_at is None:
             run.started_at = datetime.now(UTC)
@@ -466,6 +468,10 @@ class AgentCoordinator:
                         max_cost_cny=self._budget.max_cost_cny,
                     )
                 except budget_service.BudgetExceededError as error:
+                    if error.scope == "run_not_executable":
+                        return CoordinatorResult(
+                            status=run.status, error_code=AgentErrorCode.RUN_NOT_EXECUTABLE
+                        )
                     await flag_service.record_denial(
                         db,
                         kind="budget_exceeded",
@@ -495,9 +501,16 @@ class AgentCoordinator:
                         cancellation=cancellation,
                         enable_thinking=enable_thinking,
                         max_output_tokens=output_limit,
+                        remaining_duration=self._remaining_duration(started),
                     )
             except AgentCoordinatorError as error:
                 return self._finish(run, AgentRunStatus.cancelled, error.code, error.message)
+            self._end_step(
+                run,
+                AgentStepStatus.failed
+                if any(isinstance(event, ModelFailed) for event in events)
+                else AgentStepStatus.succeeded,
+            )
             usages = [event for event in events if isinstance(event, UsageDelta)]
             if db is not None and self._reserved_call:
                 assert user is not None
@@ -842,7 +855,12 @@ class AgentCoordinator:
                     )
                     if isinstance(desktop_result, CoordinatorResult):
                         AGENT_TOOL_CALLS_TOTAL.inc(tool=call.name, status="failed")
-                        return desktop_result
+                        return self._finish(
+                            run,
+                            desktop_result.status,
+                            desktop_result.error_code,
+                            desktop_result.error_message,
+                        )
                     output = desktop_result
                 else:
                     try:
@@ -898,6 +916,7 @@ class AgentCoordinator:
                         return self._failure(run, code, error.code.value, error)
                     if execution is not None and db is not None:
                         await self._tool_runtime.complete_success(execution, output=output, db=db)
+                self._end_step(run, AgentStepStatus.succeeded)
                 output_text = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
                 tool_calls_summary.append(
                     {"name": call.name, "arguments": arguments, "output": output}
@@ -986,6 +1005,7 @@ class AgentCoordinator:
         cancellation: asyncio.Event | Callable[[], Awaitable[bool]] | None,
         enable_thinking: bool,
         max_output_tokens: int | None = None,
+        remaining_duration: float | None = None,
     ) -> list[ModelEvent]:
         """在 60 秒单次调用边界内收集一轮模型事件。"""
 
@@ -994,7 +1014,12 @@ class AgentCoordinator:
                 raise AgentCoordinatorError(AgentErrorCode.AGENT_CANCELLED)
             events: list[ModelEvent] = []
             try:
-                async with asyncio.timeout(self._model_timeout_seconds):
+                timeout = (
+                    min(self._model_timeout_seconds, remaining_duration)
+                    if remaining_duration is not None
+                    else self._model_timeout_seconds
+                )
+                async with asyncio.timeout(timeout):
                     stream = (
                         self._model_stream(model, messages, tools, enable_thinking=enable_thinking)
                         if max_output_tokens is None
@@ -1061,10 +1086,18 @@ class AgentCoordinator:
                 run_id=run.id,
                 sequence=run.current_step,
                 kind=kind,
-                status=AgentStepStatus.succeeded,
+                status=AgentStepStatus.running,
+                started_at=datetime.now(UTC),
                 input_json=input_json,
             )
         )
+
+    @staticmethod
+    def _end_step(run: AgentRun, status: AgentStepStatus) -> None:
+        """结束当前执行步骤并保存活动时长，审批和预算等待不占执行用时。"""
+        if run.steps and run.steps[-1].status is AgentStepStatus.running:
+            run.steps[-1].finished_at = datetime.now(UTC)
+            run.steps[-1].status = status
 
     async def _write_message(
         self,
@@ -1194,6 +1227,12 @@ class AgentCoordinator:
     ) -> CoordinatorResult:
         """更新 Run 终态并返回稳定结果。"""
 
+        AgentCoordinator._end_step(
+            run,
+            AgentStepStatus.succeeded
+            if status is AgentRunStatus.succeeded
+            else AgentStepStatus.failed,
+        )
         run.status = status
         run.error_code = error_code.value if error_code else None
         run.error_message = error_message
