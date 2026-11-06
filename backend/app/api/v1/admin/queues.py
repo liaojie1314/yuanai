@@ -1,109 +1,85 @@
-"""运营后台队列与 DLQ（phase-8 §4.4）。"""
-
-from __future__ import annotations
-
-import json
-import uuid
-from typing import Any
+"""运营队列与死信操作入口，故障和业务拒绝使用稳定错误码。"""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
-from pydantic.alias_generators import to_camel
+from pydantic import BaseModel
+from redis.exceptions import RedisError
 
 from app.api.deps import DB, require_permission
-from app.core.redis import redis_client
 from app.models.user import User
-from app.services.governance import audit_service
+from app.schemas.admin_dlq import DlqResponse, ReconciliationRequest
+from app.services.governance import dlq_service
+from app.services.governance.budget_service import BudgetExceededError
+from app.services.governance.model_registry_service import ModelGovernanceError
 from app.services.governance.usage_queries import queue_stats
 
 router = APIRouter(prefix="/admin/queues", tags=["admin"])
+dlq_router = APIRouter(prefix="/admin/dlq", tags=["admin"])
 
 
-class _CamelModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+class QueueStatsResponse(BaseModel):
+    """队列快照保持旧 data 包装。"""
 
-
-class QueueStatsResponse(_CamelModel):
-    data: dict[str, Any]
-
-
-class DlqEntry(_CamelModel):
-    """死信项：载荷原文与错误码；副作用未知项只允许人工对账。"""
-
-    payload: str
-    error_code: str | None
-
-
-class DlqResponse(_CamelModel):
-    items: list[DlqEntry]
-
-
-# 无副作用错误码白名单：仅模型/上游类失败允许自动重放（phase-8 §4.4）
-RETRYABLE_ERROR_CODES = {"MODEL_FAILED", "MODEL_TIMEOUT", "MODEL_PROVIDER_ERROR"}
+    data: dict[str, object]
 
 
 @router.get("", response_model=QueueStatsResponse)
 async def get_queues(
     _: User = Depends(require_permission("admin.queues:read")),
 ) -> QueueStatsResponse:
-    """队列深度、最老任务、DLQ 深度与 worker 心跳。"""
-
+    """返回真实队列与消费窗口数据。"""
     return QueueStatsResponse(data=await queue_stats())
 
 
 @router.get("/dlq", response_model=DlqResponse)
+@dlq_router.get("", response_model=DlqResponse)
 async def list_dlq(
-    _: User = Depends(require_permission("admin.queues:read")),
+    db: DB, _: User = Depends(require_permission("admin.queues:read"))
 ) -> DlqResponse:
+    """返回脱敏死信列表。"""
     try:
-        raw = await redis_client.lrange("agent:dlq", 0, 199)
-    except Exception:  # noqa: BLE001 - Redis 故障返回空表而不是 500
-        raw = []
-    items = []
-    for entry in raw:
-        try:
-            code = str(json.loads(str(entry)).get("error_code"))
-        except Exception:  # noqa: BLE001 - 畸形载荷按未知处理
-            code = None
-        items.append(DlqEntry(payload=str(entry), error_code=code))
-    return DlqResponse(items=items)
+        return await dlq_service.list_entries(db)
+    except (RedisError, OSError) as error:
+        raise HTTPException(
+            503, {"code": "QUEUE_UNAVAILABLE", "message": "队列服务不可用"}
+        ) from error
+
+
+async def _operate(
+    db: DB, actor: User, identifier: str | None, note: str | None = None
+) -> dict[str, str]:
+    try:
+        return await dlq_service.operate(db, actor, identifier, note=note)
+    except (RedisError, OSError) as error:
+        raise HTTPException(
+            503, {"code": "QUEUE_UNAVAILABLE", "message": "消息已保留，队列恢复后可继续处理"}
+        ) from error
+    except (BudgetExceededError, ModelGovernanceError) as error:
+        code = error.code if isinstance(error, ModelGovernanceError) else "BUDGET_EXCEEDED"
+        raise HTTPException(409, {"code": code, "message": "重试被当前治理策略阻止"}) from error
 
 
 @router.post("/dlq/retry", status_code=202)
 async def retry_dlq(
+    db: DB, actor: User = Depends(require_permission("admin.dlq:operate"))
+) -> dict[str, str]:
+    """兼容旧的首条重试入口。"""
+    return await _operate(db, actor, None)
+
+
+@dlq_router.post("/{identifier}/retry", status_code=202)
+async def retry_entry(
+    identifier: str, db: DB, actor: User = Depends(require_permission("admin.dlq:operate"))
+) -> dict[str, str]:
+    """只重试指定死信，保留原始失败历史。"""
+    return await _operate(db, actor, identifier)
+
+
+@dlq_router.post("/{identifier}/manual-reconciliation", status_code=202)
+async def reconcile_entry(
+    identifier: str,
+    request: ReconciliationRequest,
     db: DB,
     actor: User = Depends(require_permission("admin.dlq:operate")),
-) -> dict[str, Any]:
-    """重放 DLQ 首条；仅无副作用错误码放行，其余 409 走人工对账。"""
-
-    from app.services.agent.queue import AgentQueue
-
-    raw = await redis_client.lpop("agent:dlq")
-    if raw is None:
-        raise HTTPException(404, {"code": "DLQ_EMPTY", "message": "死信队列为空"})
-    payload = json.loads(str(raw))
-    error_code = str(payload.get("error_code", ""))
-    if error_code not in RETRYABLE_ERROR_CODES:
-        await redis_client.rpush("agent:dlq", str(raw))
-        raise HTTPException(
-            409,
-            {
-                "code": "DLQ_NOT_RETRYABLE",
-                "message": "副作用状态未知的失败须走人工对账（manual_reconciliation）",
-            },
-        )
-    run_id = uuid.UUID(str(payload["run_id"]))
-    user_id = uuid.UUID(str(payload["user_id"]))
-    await AgentQueue(redis_client).enqueue(user_id, run_id)
-    await audit_service.record(
-        db,
-        action="admin.dlq.retry",
-        actor=actor,
-        tenant_id=actor.tenant_id,
-        resource_type="agent_run",
-        resource_id=str(run_id),
-        outcome="success",
-        detail={"error_code": error_code},
-    )
-    await db.commit()
-    return {"retried": str(run_id)}
+) -> dict[str, str]:
+    """登记人工对账，禁止自动重放或强制成功。"""
+    return await _operate(db, actor, identifier, request.note)

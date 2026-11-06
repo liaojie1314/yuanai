@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import signal
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 
+from redis.exceptions import RedisError
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -20,6 +22,7 @@ from app.models.safety_event import SafetySeverity
 from app.services.agent.errors import AgentErrorCode
 from app.services.agent.queue import AgentQueue
 from app.services.agent.state_machine import RunStateMachine
+from app.services.governance import dlq_service
 from app.services.governance.flag_service import record_safety_event
 from app.services.governance.gov_metrics import GOV_DLQ_TOTAL
 
@@ -154,11 +157,8 @@ async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
                 AgentRunStatus.queued,
             }:
                 return
-            try:
-                count = await redis_client.incr(f"agent:reenqueue:{run_id}")
-                await redis_client.expire(f"agent:reenqueue:{run_id}", 86400)
-            except Exception:  # noqa: BLE001 - Redis 故障时退回直接重投
-                count = 1
+            run.recovery_attempts += 1
+            count = run.recovery_attempts
             if count > settings.agent_max_reenqueue:
                 run.status = AgentRunStatus.failed
                 run.error_code = AgentErrorCode.AGENT_REENQUEUE_EXCEEDED
@@ -173,16 +173,11 @@ async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
                     detail={"reenqueue": count},
                 )
                 GOV_DLQ_TOTAL.inc(reason="max_reenqueue")
-                await redis_client.rpush(
-                    "agent:dlq",
-                    json.dumps(
-                        {
-                            "user_id": str(tenant_id),
-                            "run_id": str(run_id),
-                            "error_code": AgentErrorCode.AGENT_REENQUEUE_EXCEEDED.value,
-                            "requeued": count,
-                        }
-                    ),
+                run.finished_at = datetime.now(UTC)
+                run.dlq_note = (
+                    "pending"
+                    if await dlq_service.safe_to_retry(session, run)
+                    else "manual_reconciliation"
                 )
                 return
             if run.status is AgentRunStatus.running:
@@ -243,6 +238,11 @@ class RecoveryWorker:
         shutdown = stop_event or asyncio.Event()
         while not shutdown.is_set():
             await self.recover_once()
+            async with AsyncSessionLocal() as session:
+                try:
+                    await dlq_service.publish_failed_runs(session)
+                except (RedisError, OSError, SQLAlchemyError):
+                    logger.exception("Dead-letter publication failed; database state retained")
             try:
                 await asyncio.wait_for(shutdown.wait(), timeout=self._poll_interval)
             except TimeoutError:

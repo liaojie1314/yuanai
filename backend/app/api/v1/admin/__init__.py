@@ -24,6 +24,7 @@ ALL_ROUTERS = (
     models.router,
     costs.router,
     queues.router,
+    queues.dlq_router,
     safety.router,
     audit.router,
     flags.router,

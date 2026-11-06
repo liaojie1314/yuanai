@@ -117,10 +117,13 @@ export interface QueueStats {
   workerHeartbeats: Record<string, string>
 }
 
-/** 死信项；error_code 不在白名单时只能人工对账。 */
+/** 死信项；原始载荷不返回，状态来自数据库与可恢复认领记录。 */
 export interface DlqEntry {
-  payload: string
-  errorCode?: string
+  id: string
+  runId: string | null
+  errorCode: string | null
+  retryCount: number | null
+  state: string
 }
 
 /** 运营侧用户行（不含敏感细节）。 */

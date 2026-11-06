@@ -170,9 +170,24 @@ export async function listDlq(): Promise<{ items: DlqEntry[] }> {
   return data
 }
 
-/** 重放死信首条；非白名单错误码 409。 */
-export async function retryDlq(): Promise<{ retried: string }> {
-  const { data } = await apiClient.post('/admin/queues/dlq/retry')
+/** 重试指定死信；省略标识时保留首条重试的旧入口。 */
+export async function retryDlq(identifier?: string): Promise<{ retried: string }> {
+  const path = identifier
+    ? `/admin/dlq/${encodeURIComponent(identifier)}/retry`
+    : '/admin/queues/dlq/retry'
+  const { data } = await apiClient.post<{ retried: string }>(path)
+  return data
+}
+
+/** 登记人工对账；不会把原失败运行改成成功或自动重放。 */
+export async function reconcileDlq(
+  identifier: string,
+  note: string
+): Promise<{ runId: string; status: string }> {
+  const { data } = await apiClient.post<{ runId: string; status: string }>(
+    `/admin/dlq/${encodeURIComponent(identifier)}/manual-reconciliation`,
+    { note }
+  )
   return data
 }
 
