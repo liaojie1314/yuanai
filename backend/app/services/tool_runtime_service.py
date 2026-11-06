@@ -82,6 +82,14 @@ class ToolRuntimeError(RuntimeError):
     """Tool Runtime 可安全返回给 API 的领域错误。"""
 
 
+class ToolBudgetExceededError(ToolRuntimeError):
+    """绑定Run的工具Step因预算拒绝，调用者可映射到waiting_budget。"""
+
+    def __init__(self, scope: str) -> None:
+        super().__init__("TOOL_BUDGET_EXCEEDED")
+        self.scope = scope
+
+
 def parse_mcp_http_response(
     response: httpx.Response, *, request_id: str | int
 ) -> dict[str, object]:
@@ -1472,6 +1480,23 @@ class ToolRuntimeService:
                 code=code or "TOOL_DENIED",
             )
             raise ToolRuntimeError(code or "TOOL_DENIED")
+        if run is not None:
+            from app.services.governance import budget_service
+
+            try:
+                await budget_service.check_step_budget(
+                    db, user, run, policy=policy, emit_events=False
+                )
+            except budget_service.BudgetExceededError as error:
+                await flag_service.record_denial(
+                    db,
+                    kind="budget_exceeded",
+                    user=user,
+                    subject_type="tool",
+                    subject_id=tool_name,
+                    code=error.scope,
+                )
+                raise ToolBudgetExceededError(error.scope) from error
         return policy
 
     async def create_execution(

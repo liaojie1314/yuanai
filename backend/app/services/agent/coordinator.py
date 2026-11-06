@@ -84,6 +84,7 @@ from app.services.memory_retrieval import (
 )
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import (
+    ToolBudgetExceededError,
     ToolRuntimeError,
     ToolRuntimeService,
     select_fresh_node,
@@ -653,6 +654,14 @@ class AgentCoordinator:
                 }
             )
             for call in pending.values():
+                budget_error = self._budget_error(started, total_tokens, run.estimated_cost_cny)
+                if budget_error is not None:
+                    await self._record_runtime_denial(
+                        run, db, "budget_exceeded", budget_error.value
+                    )
+                    return self._finish(
+                        run, AgentRunStatus.waiting_budget, budget_error, "Agent 预算已耗尽"
+                    )
                 if db is not None:
                     boundary = await self._runtime_boundary(run, db)
                     if boundary is not None:
@@ -737,6 +746,13 @@ class AgentCoordinator:
                                 node_id=desktop_node_id,
                                 policy_version_id=self._pinned_policy_version(),
                             )
+                    except ToolBudgetExceededError as error:
+                        return self._finish(
+                            run,
+                            AgentRunStatus.waiting_budget,
+                            AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED,
+                            error.scope,
+                        )
                     except ToolRuntimeError as error:
                         return self._failure(
                             run,
@@ -847,6 +863,13 @@ class AgentCoordinator:
                     else:
                         try:
                             await self._tool_runtime.start_execution(execution, db=db)
+                        except ToolBudgetExceededError as error:
+                            return self._finish(
+                                run,
+                                AgentRunStatus.waiting_budget,
+                                AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED,
+                                error.scope,
+                            )
                         except ToolRuntimeError as error:
                             return self._failure(
                                 run,
@@ -933,6 +956,8 @@ class AgentCoordinator:
                     if execution is not None and db is not None:
                         await self._tool_runtime.complete_success(execution, output=output, db=db)
                 self._end_step(run, AgentStepStatus.succeeded)
+                if db is not None:
+                    await db.commit()
                 output_text = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
                 tool_calls_summary.append(
                     {"name": call.name, "arguments": arguments, "output": output}
@@ -1190,8 +1215,28 @@ class AgentCoordinator:
         执行记录由本会话写入，必须先提交，网关扫描才能看见并投递给节点。
         """
 
+        if timeout_seconds <= 0:
+            await flag_service.record_denial(
+                db,
+                kind="budget_exceeded",
+                user=await db.get(User, execution.user_id),
+                subject_type="tool",
+                subject_id=execution.tool_name,
+                code=AgentErrorCode.AGENT_TIME_BUDGET_EXCEEDED.value,
+            )
+            await self._tool_runtime.fail_execution(
+                execution,
+                code=AgentErrorCode.AGENT_TIME_BUDGET_EXCEEDED.value,
+                message="桌面投递前活动时长已耗尽",
+                db=db,
+            )
+            return CoordinatorResult(
+                status=AgentRunStatus.waiting_budget,
+                error_code=AgentErrorCode.AGENT_TIME_BUDGET_EXCEEDED,
+                error_message="桌面投递前活动时长已耗尽",
+            )
         await db.commit()
-        deadline = time.monotonic() + max(1.0, timeout_seconds)
+        deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             await db.refresh(execution)
             if execution.status is ToolExecutionStatus.succeeded:
