@@ -291,16 +291,22 @@ async def upsert_flag(
     user_ids: list[str] | None = None,
     client_versions: list[str] | None = None,
     updated_by: str | None = None,
+    clear_fields: frozenset[str] = frozenset(),
 ) -> FeatureFlag:
     """创建或更新 flag；写路径失效本地缓存并 INCR Redis 版本键。
 
     只 flush 不 commit，事务边界由调用方决定；未提供的字段保持原值。
     """
 
+    nullable = {"rollout_percent", "tenant_ids", "user_ids", "client_versions"}
+    if not clear_fields <= nullable:
+        raise ValueError("FLAG_FIELD_NOT_NULLABLE")
     flag = await db.scalar(select(FeatureFlag).where(FeatureFlag.key == key))
     _validate_version_target(
         key,
-        client_versions
+        None
+        if "client_versions" in clear_fields
+        else client_versions
         if client_versions is not None
         else (flag.client_versions if flag else None),
     )
@@ -319,6 +325,8 @@ async def upsert_flag(
         flag.user_ids = user_ids
     if client_versions is not None:
         flag.client_versions = client_versions
+    for field in clear_fields:
+        setattr(flag, field, None)
     if updated_by is not None:
         flag.updated_by = updated_by
     await db.flush()

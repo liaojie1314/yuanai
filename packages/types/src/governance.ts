@@ -48,35 +48,36 @@ export interface FeatureFlag {
   key: string
   description: string
   enabled: boolean
-  rolloutPercent?: number
-  tenantIds?: string[]
-  userIds?: string[]
-  clientVersions?: string[]
-  updatedBy?: string
+  rolloutPercent?: number | null
+  tenantIds?: string[] | null
+  userIds?: string[] | null
+  clientVersions?: string[] | null
+  updatedBy?: string | null
 }
 
 /** 模型治理配置（代码目录之上的覆盖层）。 */
 export interface ModelConfig {
   modelKey: string
-  displayName?: string
+  displayName?: string | null
   enabled: boolean
-  dailyTokenLimit?: number
-  grayTenantIds?: string[]
-  grayUserIds?: string[]
-  fallbackModelKey?: string
+  dailyTokenLimit?: number | null
+  grayTenantIds?: string[] | null
+  grayUserIds?: string[] | null
+  fallbackModelKey?: string | null
+  dataRegion?: string | null
   circuitState: 'closed' | 'open'
-  circuitReason?: string
+  circuitReason?: string | null
 }
 
 /** 模型价格版本（CNY；文本类 per-Mtok，图像音频 per-千次；无价键为 null）。 */
 export interface ModelPriceInput {
   input: number
   output: number
-  cachedInput?: number
-  reasoning?: number
-  embedding?: number
-  image?: number
-  audio?: number
+  cachedInput?: number | null
+  reasoning?: number | null
+  embedding?: number | null
+  image?: number | null
+  audio?: number | null
 }
 
 /** 用户预算上限；空 = 不限。 */
