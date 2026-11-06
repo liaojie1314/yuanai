@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Protocol, cast
 
 from redis.exceptions import RedisError
@@ -49,6 +50,8 @@ class AsyncRedisLike(Protocol):
 
     async def get(self, key: str) -> str | None: ...
 
+    async def incr(self, key: str) -> int: ...
+
     async def lpop(self, key: str) -> str | None: ...
 
     async def lrem(self, key: str, count: int, value: str) -> int: ...
@@ -88,6 +91,7 @@ class QueueItem:
     tenant_id: uuid.UUID
     run_id: uuid.UUID
     trace_context: str | None = None
+    enqueued_at: str | None = field(default=None, compare=False)
 
 
 def _identifier(value: uuid.UUID) -> str:
@@ -153,6 +157,7 @@ class AgentQueue:
                 tenant_id=tenant_id,
                 run_id=run_id,
                 trace_context=current_trace_context(),
+                enqueued_at=datetime.now(UTC).isoformat(),
             )
         )
         try:
@@ -256,6 +261,8 @@ class AgentQueue:
         }
         if item.trace_context is not None:
             payload["trace_context"] = item.trace_context
+        if item.enqueued_at is not None:
+            payload["enqueued_at"] = item.enqueued_at
         return json.dumps(payload, separators=(",", ":"))
 
     @staticmethod
@@ -269,9 +276,17 @@ class AgentQueue:
                 tenant_id=uuid.UUID(str(data["tenant_id"])),
                 run_id=uuid.UUID(str(data["run_id"])),
                 trace_context=str(trace_context) if trace_context is not None else None,
+                enqueued_at=str(data["enqueued_at"]) if data.get("enqueued_at") else None,
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise ValueError("Agent queue payload is invalid") from error
+
+    async def record_consumption(self) -> None:
+        """记录实际取得租约并开始执行的任务数，保留两分钟供运营读取。"""
+
+        key = f"agent:consumed:{int(datetime.now(UTC).timestamp()) // 60}"
+        await self._redis.incr(key)
+        await self._redis.expire(key, 180)
 
     async def publish(self, tenant_id: uuid.UUID, run_id: uuid.UUID, payload: str) -> None:
         """发布已经持久化的事件；Redis 失败由上层按可重放语义处理。"""

@@ -160,7 +160,7 @@ export async function getUsageCost(
 
 /** 队列与心跳快照。 */
 export async function getQueueStats(): Promise<QueueStats> {
-  const { data } = await apiClient.get('/admin/queues')
+  const { data } = await apiClient.get<{ data: QueueStats }>('/admin/queues')
   return data.data
 }
 

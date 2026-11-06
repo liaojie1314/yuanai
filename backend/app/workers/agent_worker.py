@@ -220,6 +220,7 @@ class AgentWorker:
         )
         try:
             await token.raise_if_cancelled()
+            await self._queue.record_consumption()
             await self._handler(item, token)
         except AgentRunCancelledError:
             logger.info("Agent Run %s cancelled", item.run_id)
@@ -279,7 +280,10 @@ async def main() -> None:
     也初始化 provider，续链后的 agent.run span 才能真正导出。
     """
 
+    from app.services.governance.heartbeat import start_heartbeat
+
     setup_tracing()
+    await start_heartbeat("agent_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
     await AgentWorker(AgentQueue(redis_client)).run(stop_event)

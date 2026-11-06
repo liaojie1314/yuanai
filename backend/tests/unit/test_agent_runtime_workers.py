@@ -58,6 +58,10 @@ class FakeRedis:
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
 
+    async def incr(self, key: str) -> int:
+        self.values[key] = str(int(self.values.get(key, "0")) + 1)
+        return int(self.values[key])
+
     async def delete(self, key: str) -> int:
         existed = key in self.values
         self.values.pop(key, None)
@@ -561,3 +565,56 @@ async def _persist_event(event: FakeEvent) -> FakeEvent:
     """测试用持久化回调。"""
 
     return event
+
+
+async def test_queue_timestamp_survives_delivery_recovery_and_ack() -> None:
+    """首次入队时间随原始 delivery 保存，恢复和 ACK 不生成新时间。"""
+    import json
+
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+    user_namespace, run_id = uuid.uuid4(), uuid.uuid4()
+    await queue.enqueue(user_namespace, run_id)
+    original = redis.lists[queue.queue_key()][0]
+    assert json.loads(original)["enqueued_at"]
+    item = await queue.dequeue()
+    assert item is not None
+    assert item.tenant_id == user_namespace
+    assert queue._encode_item(item) == original
+    await queue.recover_inflight()
+    assert redis.lists[queue.queue_key()] == [original]
+    await queue.dequeue()
+    await queue.acknowledge(item)
+    assert redis.lists[queue.processing_key()] == []
+    assert not await queue.is_pending(user_namespace, run_id)
+
+
+async def test_legacy_queue_payload_remains_acknowledgeable() -> None:
+    """没有时间字段的旧任务保持原字节编码，兼容历史用户命名空间。"""
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+    payload = queue._encode_item(QueueItem(uuid.uuid4(), uuid.uuid4()))
+    await redis.rpush(queue.queue_key(), payload)
+    item = await queue.dequeue()
+    assert item is not None and item.enqueued_at is None
+    await queue.acknowledge(item)
+    assert redis.lists[queue.processing_key()] == []
+
+
+async def test_consumption_counts_only_handler_dispatch() -> None:
+    """空轮询和重复租约不计消费，实际交给执行器的任务计一次且有 TTL。"""
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+
+    async def handler(_item: QueueItem, _token: CancellationToken) -> None:
+        return None
+
+    worker = AgentWorker(queue, handler)
+    assert not await worker.run_once(asyncio.Event())
+    assert not any(key.startswith("agent:consumed:") for key in redis.values)
+    await queue.enqueue(uuid.uuid4(), uuid.uuid4())
+    assert await worker.run_once(asyncio.Event())
+    keys = [key for key in redis.values if key.startswith("agent:consumed:")]
+    assert len(keys) == 1
+    assert redis.values[keys[0]] == "1"
+    assert redis.expiry[keys[0]] == 180

@@ -1,7 +1,4 @@
-"""运营聚合查询：overview、成本拆分、队列与心跳、系统健康（phase-8 §4/§9）。
-
-全部只返回聚合值或哈希/计数，不携带 prompt 正文（§4.2 红线）。
-"""
+"""运营聚合查询，只返回聚合值，不携带用户正文。"""
 
 from __future__ import annotations
 
@@ -10,6 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from redis.exceptions import RedisError
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -133,9 +131,7 @@ async def cost_breakdown(
             .group_by(column)
         )
     ).all()
-    return [
-        {"key": str(r[0]), "tokens": int(r[1] or 0), "costCny": float(r[2] or 0)} for r in rows
-    ]
+    return [{"key": str(r[0]), "tokens": int(r[1] or 0), "costCny": float(r[2] or 0)} for r in rows]
 
 
 async def user_usage(db: AsyncSession, user_id: uuid.UUID, since: datetime) -> dict[str, Any]:
@@ -168,40 +164,42 @@ async def user_usage(db: AsyncSession, user_id: uuid.UUID, since: datetime) -> d
 async def queue_stats() -> dict[str, Any]:
     """Agent 队列深度、最老任务年龄、DLQ 深度与 worker 心跳（Redis 读，只读）。"""
 
-    async def _safe(fn: Any, default: Any) -> Any:
-        try:
-            return await fn()
-        except Exception:  # noqa: BLE001 - Redis 故障时返回默认值而不是 500
-            return default
-
-    depth = await _safe(redis_client.llen("agent:queue"), 0)
-    processing = await _safe(redis_client.llen("agent:processing"), 0)
-    dlq_depth = await _safe(redis_client.llen("agent:dlq"), 0)
-    oldest_iso: str | None = None
-    heartbeats: dict[str, str] = {}
-    try:
-        keys = [key async for key in redis_client.scan_iter(match="worker:heartbeat:*")]
-        for key in keys:
-            name = key.split(":", 2)[2]
-            ts = await redis_client.get(key)
-            if ts:
-                heartbeats[name] = str(ts)
-        if depth:
-            oldest_raw = await redis_client.lindex("agent:queue", -1)
-            if oldest_raw:
-                payload = json.loads(oldest_raw)
-                enqueued = payload.get("enqueued_at")
-                if enqueued:
-                    oldest_iso = str(enqueued)
-    except Exception:  # noqa: BLE001
-        pass
-    return {
-        "depth": int(depth),
-        "processing": int(processing),
-        "oldestEnqueuedAt": oldest_iso,
-        "dlqDepth": int(dlq_depth),
-        "workerHeartbeats": heartbeats,
+    data: dict[str, Any] = {
+        "available": True,
+        "depth": None,
+        "processing": None,
+        "oldestEnqueuedAt": None,
+        "dlqDepth": None,
+        "consumedPreviousMinute": None,
+        "workerHeartbeats": {},
     }
+    try:
+        data["depth"] = await redis_client.llen("agent:queue")
+        data["processing"] = await redis_client.llen("agent:processing")
+        data["dlqDepth"] = await redis_client.llen("agent:dlq")
+        heartbeats: dict[str, str] = {}
+        async for key in redis_client.scan_iter(match="worker:heartbeat:*"):
+            timestamp = await redis_client.get(key)
+            if timestamp:
+                heartbeats[key.split(":", 2)[2]] = str(timestamp)
+        data["workerHeartbeats"] = heartbeats
+        # 队列通过 RPUSH 入队，最早时间在列表头；旧任务无时间时保持未知。
+        oldest_raw = await redis_client.lindex("agent:queue", 0)
+        if oldest_raw:
+            try:
+                payload = json.loads(oldest_raw)
+                if isinstance(payload, dict) and isinstance(payload.get("enqueued_at"), str):
+                    data["oldestEnqueuedAt"] = payload["enqueued_at"]
+            except (ValueError, TypeError):
+                pass
+        previous_minute = int(datetime.now(UTC).timestamp()) // 60 - 1
+        count = await redis_client.get(f"agent:consumed:{previous_minute}")
+        # 缺少完整窗口计数时保持未知，刚启动的心跳不能证明上一分钟消费为零。
+        if count is not None:
+            data["consumedPreviousMinute"] = int(count)
+    except (RedisError, OSError, ValueError):
+        data["available"] = False
+    return data
 
 
 async def system_health(db: AsyncSession) -> dict[str, Any]:

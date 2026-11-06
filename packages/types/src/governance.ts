@@ -108,10 +108,12 @@ export interface UsageCostRow {
 
 /** 队列与心跳快照。 */
 export interface QueueStats {
-  depth: number
-  processing: number
-  oldestEnqueuedAt?: string
-  dlqDepth: number
+  available: boolean
+  depth: number | null
+  processing: number | null
+  oldestEnqueuedAt: string | null
+  dlqDepth: number | null
+  consumedPreviousMinute: number | null
   workerHeartbeats: Record<string, string>
 }
 
