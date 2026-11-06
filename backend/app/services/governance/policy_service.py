@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -304,6 +305,8 @@ def validate_rules(rules: dict[str, Any]) -> list[str]:
         "limits": {"max_steps", "max_duration_seconds", "max_concurrency"},
         "retention": {"conversations_days", "tool_log_days", "artifact_days"},
     }
+    # 约束与 Run 的 SmallInteger/Integer 和 Numeric(12, 6) 表示范围一致。
+    maximums = {"max_steps": 32767, "max_cost_cny_per_run": Decimal("999999.999999")}
     for group, keys in groups.items():
         value = rules.get(group)
         if value is not None and not isinstance(value, dict):
@@ -314,8 +317,9 @@ def validate_rules(rules: dict[str, Any]) -> list[str]:
                     errors.append(f"未知策略键: {group}.{key}")
                 elif number is not None and (
                     type(number) not in (int, float)
-                    or not math.isfinite(number)
+                    or (type(number) is float and not math.isfinite(number))
                     or number < 0
+                    or number > maximums.get(key, 2**31 - 1)
                     or (
                         key not in {"max_cost_cny_per_run", "max_duration_seconds"}
                         and type(number) is not int

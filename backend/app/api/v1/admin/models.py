@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 
@@ -43,7 +43,7 @@ class ModelListResponse(_CamelModel):
 class ModelConfigPatch(_CamelModel):
     display_name: str | None = Field(default=None, alias="displayName")
     enabled: bool | None = None
-    daily_token_limit: int | None = Field(default=None, alias="dailyTokenLimit")
+    daily_token_limit: int | None = Field(default=None, alias="dailyTokenLimit", ge=0, le=2**31 - 1)
     gray_tenant_ids: list[str] | None = Field(default=None, alias="grayTenantIds")
     gray_user_ids: list[str] | None = Field(default=None, alias="grayUserIds")
     fallback_model_key: str | None = Field(default=None, alias="fallbackModelKey")
@@ -60,6 +60,12 @@ class PricePutRequest(_CamelModel):
     embedding: FiniteFloat | None = Field(default=None, ge=0)
     image: FiniteFloat | None = Field(default=None, ge=0)
     audio: FiniteFloat | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_prices(self) -> PricePutRequest:
+        """API 与历史价格读取复用同一金额表示边界。"""
+        model_registry_service.validate_prices(self.model_dump())
+        return self
 
 
 class CircuitRequest(_CamelModel):

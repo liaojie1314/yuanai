@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, Decimal, DecimalException, localcontext
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -382,23 +382,27 @@ async def check_model_admission(
         tokens = min(tokens or 0, max_tokens - spent.tokens)
     if max_cost_cny is not None:
         cost = min(cost or Decimal("0"), max_cost_cny - spent.cost_cny)
-    if cost is not None:
-        cost = cost.quantize(Decimal("0.000000001"), rounding=ROUND_FLOOR)
     prices = run.model_prices
     if not prices or prices.get("input") is None or prices.get("output") is None:
         raise BudgetExceededError("price_unknown", "缺少可核验模型单价")
-    reserve_prices = cost_service.text_reservation_prices(prices)
-    input_cost = cost_service.estimate_cny(reserve_prices, input_bound, 0)
-    output = min(4096, (tokens or 0) - input_bound)
-    output_price = Decimal(str(reserve_prices["output"])) / Decimal("1000000")
-    if cost is not None:
-        if input_cost > cost:
-            output = 0
-        elif output_price > 0:
-            output = min(output, int((cost - input_cost) / output_price))
-    if output < 1:
-        raise BudgetExceededError("model_call", "剩余预算不足以发起调用")
-    return output, cost_service.estimate_cny(reserve_prices, input_bound, output)
+    try:
+        with localcontext(prec=400):
+            if cost is not None:
+                cost = cost.quantize(Decimal("0.000000001"), rounding=ROUND_FLOOR)
+            reserve_prices = cost_service.text_reservation_prices(prices)
+            input_cost = cost_service.estimate_cny(reserve_prices, input_bound, 0)
+            output = min(4096, (tokens or 0) - input_bound)
+            output_price = Decimal(str(reserve_prices["output"])) / Decimal("1000000")
+            if cost is not None:
+                if input_cost > cost:
+                    output = 0
+                elif output_price > 0:
+                    output = min(output, int((cost - input_cost) / output_price))
+            if output < 1:
+                raise BudgetExceededError("model_call", "剩余预算不足以发起调用")
+            return output, cost_service.estimate_cny(reserve_prices, input_bound, output)
+    except (ValueError, DecimalException) as error:
+        raise BudgetExceededError("price_invalid", "模型价格或金额超出表示范围") from error
 
 
 async def reserve_model_call(

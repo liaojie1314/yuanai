@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -233,7 +234,10 @@ def validate_prices(prices: dict[str, float | None]) -> None:
         raise ValueError("MODEL_PRICE_INVALID")
     for value in prices.values():
         if value is not None and (
-            type(value) not in (int, float) or not math.isfinite(value) or value < 0
+            type(value) not in (int, float)
+            or (type(value) is float and not math.isfinite(value))
+            or value < 0
+            or Decimal(str(value)) > Decimal("999999999.999999999")
         ):
             raise ValueError("MODEL_PRICE_INVALID")
 
