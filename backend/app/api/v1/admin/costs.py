@@ -22,6 +22,7 @@ class CostRow(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     key: str
+    label: str | None = None
     tokens: int
     cost_cny: float
 

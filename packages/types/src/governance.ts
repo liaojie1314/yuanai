@@ -91,18 +91,30 @@ export interface UserBudget {
 /** 运营后台一屏聚合。 */
 export interface AdminOverview {
   since: string
-  runs: { total: number; succeeded: number; failed: number; successRate?: number }
+  runs: { total: number; succeeded: number; failed: number; successRate: number | null }
   activeUsers: number
   tokens: number
   estimatedCostCny: number
+  reservedTokens: number
+  reservedCostCny: number
+  source: 'database'
+  latency: {
+    p50Seconds: number | null
+    p95Seconds: number | null
+    averageQueueSeconds: number | null
+  }
+  failureHotspots: Array<{ code: string; count: number }>
+  safetyEvents: Array<{ kind: string; count: number }>
+  waitingBudget: number
   toolExecutions: { total: number; succeeded: number }
-  approvals: { total: number; avgWaitSeconds?: number }
+  approvals: { total: number; avgWaitSeconds: number | null }
   nodes: { total: number; online: number }
 }
 
 /** 成本拆分行。 */
 export interface UsageCostRow {
   key: string
+  label: string | null
   tokens: number
   costCny: number
 }
@@ -252,6 +264,8 @@ export interface DiagnosticRetry {
 
 /** 用户自己的用量聚合。 */
 export interface MeUsage {
+  reservedTokens: number
+  reservedCostCny: number
   runs: number
   tokens: number
   costCny: number
@@ -331,4 +345,15 @@ export interface AdminExecutionSnapshot {
   executionLocation: string
   startedAt: string | null
   finishedAt: string | null
+}
+
+/** 健康探针使用数据库、Redis 与实际磁盘，不等价于各 worker 的进程内指标。 */
+export interface AdminSystemHealth {
+  status: 'ok' | 'degraded'
+  db: 'ok' | 'fail'
+  redis: 'ok' | 'fail'
+  queues: QueueStats
+  workers: Record<string, 'ok' | 'missing'>
+  disk: { totalBytes: number; usedBytes: number; freeBytes: number } | null
+  source: 'database_and_redis'
 }

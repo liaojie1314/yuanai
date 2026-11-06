@@ -3,6 +3,7 @@
 import type {
   AdminOverview,
   AdminSession,
+  AdminSystemHealth,
   AdminTool,
   AdminMcpServer,
   AdminExecutionSnapshot,
@@ -222,9 +223,9 @@ export async function revokeNode(nodeId: string): Promise<void> {
 }
 
 /** 系统健康快照。 */
-export async function getSystemHealth(): Promise<Record<string, unknown>> {
-  const { data } = await apiClient.get('/admin/system-health')
-  return data.data as Record<string, unknown>
+export async function getSystemHealth(): Promise<AdminSystemHealth> {
+  const { data } = await apiClient.get<{ data: AdminSystemHealth }>('/admin/system-health')
+  return data.data
 }
 
 /** 跨用户审批视图（脱敏）。 */
