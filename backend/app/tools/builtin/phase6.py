@@ -318,7 +318,11 @@ async def web_extract(arguments: dict[str, object], _context: ToolContext) -> To
     try:
         resolved_url, html = await fetch_public_html(url)
         return parse_html_document(html, base_url=resolved_url)
-    except (OSError, UrlPolicyError, ValueError) as error:
+    except UrlPolicyError as error:
+        if str(error) == "DOMAIN_DENIED":
+            raise ToolError(ToolErrorCode.DOMAIN_DENIED) from error
+        raise ToolError(ToolErrorCode.EXECUTION_FAILED, "WEB_URL_BLOCKED") from error
+    except (OSError, ValueError) as error:
         raise ToolError(ToolErrorCode.EXECUTION_FAILED, "WEB_URL_BLOCKED") from error
 
 

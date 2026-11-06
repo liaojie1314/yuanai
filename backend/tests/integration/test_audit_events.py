@@ -14,6 +14,7 @@ from app.models.audit import AuditEvent
 from app.models.user import User
 from app.services.governance.audit_service import GENESIS_HASH, record, verify_chain
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 async def _last_events(db: AsyncSession, action: str) -> list[AuditEvent]:
@@ -168,7 +169,7 @@ async def test_agent_run_create_audited(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="审计测试助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
     )
     db.add(assistant)
     await db.commit()
@@ -246,6 +247,7 @@ class _StubRegistry:
             description="审计测试桩",
             input_schema={"type": "object"},
             risk_level=risk,
+            data_region="local",
             execution_location="either",
             side_effect=SideEffect.external if risk != _ToolRisk.read else SideEffect.none,
         )

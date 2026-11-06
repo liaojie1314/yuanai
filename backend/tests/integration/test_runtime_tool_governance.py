@@ -14,6 +14,7 @@ from app.models.tool_runtime import McpServer, McpServerStatus, ToolExecutionSta
 from app.models.user import User
 from app.services.governance import flag_service
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
+from tests.governance_fixtures import synthetic_mcp_region, synthetic_node_region  # noqa: F401
 from tests.integration.test_mcp_runtime import _mcp_response
 from tests.unit.test_execution_node_protocol import _registered_node
 

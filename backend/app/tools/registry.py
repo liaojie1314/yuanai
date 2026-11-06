@@ -198,7 +198,24 @@ class ToolRegistry:
                 result = await asyncio.wait_for(result, timeout=spec.timeout_seconds)
         except TimeoutError as error:
             raise ToolExecutionError(ToolErrorCode.TIMEOUT) from error
-        except ToolError:
+        except ToolError as error:
+            if error.code is ToolErrorCode.DOMAIN_DENIED and execution_context.db is not None:
+                from app.models.user import User
+                from app.services.governance.flag_service import record_denial
+
+                user = (
+                    await execution_context.db.get(User, execution_context.user_id)
+                    if execution_context.user_id is not None
+                    else None
+                )
+                await record_denial(
+                    execution_context.db,
+                    kind="policy_denied",
+                    user=user,
+                    subject_type="tool",
+                    subject_id=name,
+                    code=error.code.value,
+                )
             raise
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             raise ToolExecutionError(ToolErrorCode.EXECUTION_FAILED) from error

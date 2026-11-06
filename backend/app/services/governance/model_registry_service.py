@@ -240,6 +240,14 @@ def validate_prices(prices: dict[str, float | None]) -> None:
 async def prepare_run(db: AsyncSession, run: AgentRun, user: User) -> None:
     """所有创建入口统一钉策略、解析模型并保存改道原因与历史价格。"""
     if await flag_service.agent_paused(db, user):
+        await flag_service.record_denial(
+            db,
+            kind="kill_switch",
+            user=user,
+            subject_type="run",
+            subject_id=str(run.id or user.id),
+            code="AGENT_PAUSED",
+        )
         raise ModelGovernanceError("AGENT_PAUSED", run.model)
     policy = await policy_service.resolve(db, run.tenant_id, run.user_id, run.assistant_id)
     requested = run.requested_model or run.model
