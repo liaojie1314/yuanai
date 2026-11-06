@@ -7,7 +7,6 @@ import secrets
 import uuid
 
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
 
 from app.api.deps import DB, CurrentUser, TenantContext
 from app.core.config import settings
@@ -16,7 +15,6 @@ from app.models.tool_runtime import (
     Artifact,
     ExecutionNode,
     McpServer,
-    McpServerStatus,
     ResourceGrant,
     ToolConnection,
     ToolExecution,
@@ -42,6 +40,7 @@ from app.schemas.tool_runtime import (
     ToolExecuteRequest,
     ToolExecutionResponse,
 )
+from app.services import mcp_management_service
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import (
     ToolRuntimeError,
@@ -500,8 +499,10 @@ async def test_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: D
 async def pause_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: DB) -> McpServer:
     """暂停 MCP Server：其全部工具退出可执行目录，直至重新启用。"""
 
-    server = await runtime.get_mcp_server(server_id, user_id=current_user.id, db=db)
-    server.status = McpServerStatus.paused
+    try:
+        server = await mcp_management_service.pause_server(runtime, server_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "MCP_SERVER_NOT_FOUND") from error
     await db.commit()
     await db.refresh(server)
     return server
@@ -511,8 +512,10 @@ async def pause_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: 
 async def delete_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: DB) -> None:
     """删除 MCP Server 及其工具注册；保留已产生的执行审计记录。"""
 
-    server = await runtime.get_mcp_server(server_id, user_id=current_user.id, db=db)
-    await db.delete(server)
+    try:
+        await mcp_management_service.delete_server(runtime, server_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "MCP_SERVER_NOT_FOUND") from error
     await db.commit()
 
 
@@ -522,16 +525,10 @@ async def get_tool_execution(
 ) -> ToolExecution:
     """单条工具执行审计快照；仅属主可见。"""
 
-    execution = (
-        await db.execute(
-            select(ToolExecution).where(
-                ToolExecution.id == execution_id, ToolExecution.user_id == current_user.id
-            )
-        )
-    ).scalar_one_or_none()
-    if execution is None:
-        raise HTTPException(404, "TOOL_EXECUTION_NOT_FOUND")
-    return execution
+    try:
+        return await mcp_management_service.get_execution(execution_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "TOOL_EXECUTION_NOT_FOUND") from error
 
 
 @router.post("/mcp-servers/{server_id}/tools", response_model=McpServerResponse)

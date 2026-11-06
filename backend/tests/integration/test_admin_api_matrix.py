@@ -19,6 +19,14 @@ from app.services.governance.rbac_service import has_permission
 from app.services.governance.tenant_service import ensure_personal_tenant
 
 EXPECTED = {
+    ("GET", "/session"): "admin.runs:read",
+    ("GET", "/tools"): "admin.tools:read",
+    ("PATCH", "/tools/{name}"): "admin.tools:write",
+    ("POST", "/mcp-servers/{server_id}/test"): "admin.tools:write",
+    ("POST", "/mcp-servers/{server_id}/enable"): "admin.tools:write",
+    ("POST", "/mcp-servers/{server_id}/disable"): "admin.tools:write",
+    ("DELETE", "/mcp-servers/{server_id}"): "admin.tools:write",
+    ("GET", "/tool-executions/{execution_id}"): "admin.tools:read",
     ("GET", "/agent-runs"): "admin.runs:read",
     ("GET", "/agent-runs/{run_id}"): "admin.runs:read",
     ("GET", "/agent-runs/{run_id}/diagnostic"): "diag.run:read",

@@ -12,8 +12,10 @@ from app.api.v1.admin import (
     overview,
     queues,
     safety,
+    session,
     system,
     tenants,
+    tools,
     users,
 )
 
@@ -30,6 +32,8 @@ ALL_ROUTERS = (
     flags.router,
     nodes.router,
     system.router,
+    session.router,
+    tools.router,
 )
 
 __all__ = ["ALL_ROUTERS"]

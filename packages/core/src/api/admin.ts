@@ -2,6 +2,10 @@
 
 import type {
   AdminOverview,
+  AdminSession,
+  AdminTool,
+  AdminMcpServer,
+  AdminExecutionSnapshot,
   AdminUser,
   AuditLogPage,
   BreakGlassRequest,
@@ -291,5 +295,52 @@ export async function retryRunStep(runId: string, sequence: number): Promise<Dia
   const { data } = await apiClient.post<DiagnosticRetry>(
     `/admin/agent-runs/${runId}/steps/${sequence}/retry`
   )
+  return data
+}
+
+/** 获取后端校验过的真实管理会话能力。 */
+export async function getAdminSession(): Promise<AdminSession> {
+  const { data } = await apiClient.get<AdminSession>('/admin/session')
+  return data
+}
+
+/** 读取平台注册工具和 MCP 摘要。 */
+export async function getAdminTools(): Promise<{ tools: AdminTool[]; servers: AdminMcpServer[] }> {
+  const { data } = await apiClient.get<{ tools: AdminTool[]; servers: AdminMcpServer[] }>(
+    '/admin/tools'
+  )
+  return data
+}
+
+/** 全局启停已注册工具，真实执行入口消费同一开关。 */
+export async function setAdminToolEnabled(name: string, enabled: boolean): Promise<void> {
+  await apiClient.patch(`/admin/tools/${encodeURIComponent(name)}`, { enabled })
+}
+
+/** 使用正式服务测试或暂停 MCP。 */
+export async function manageAdminMcp(
+  id: string,
+  action: 'test' | 'disable'
+): Promise<AdminMcpServer> {
+  const { data } = await apiClient.post<AdminMcpServer>(`/admin/mcp-servers/${id}/${action}`)
+  return data
+}
+
+/** 明确启用经过 schema 校验的 MCP 工具。 */
+export async function enableAdminMcp(id: string, enabledTools: string[]): Promise<AdminMcpServer> {
+  const { data } = await apiClient.post<AdminMcpServer>(`/admin/mcp-servers/${id}/enable`, {
+    enabledTools,
+  })
+  return data
+}
+
+/** 删除 MCP 配置，保留执行历史。 */
+export async function deleteAdminMcp(id: string): Promise<void> {
+  await apiClient.delete(`/admin/mcp-servers/${id}`)
+}
+
+/** 读取运营可见的脱敏执行快照。 */
+export async function getAdminExecution(id: string): Promise<AdminExecutionSnapshot> {
+  const { data } = await apiClient.get<AdminExecutionSnapshot>(`/admin/tool-executions/${id}`)
   return data
 }

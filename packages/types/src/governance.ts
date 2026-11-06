@@ -289,3 +289,46 @@ export interface DataRetention {
   toolLogDays?: number
   artifactDays?: number
 }
+
+/** 当前认证用户的后台权限快照；权限由后端角色矩阵产生。 */
+export interface AdminSession {
+  userId: string
+  role: UserRole
+  permissions: string[]
+}
+
+/** 平台工具的公开治理元数据。 */
+export interface AdminTool {
+  name: string
+  version: string
+  riskLevel: string
+  sideEffect: string
+  dataRegion: string | null
+  enabled: boolean
+}
+
+/** MCP 管理摘要不含连接地址、命令或凭据。 */
+export interface AdminMcpServer {
+  id: string
+  name: string
+  transport: string
+  status: string
+  schemaHash: string | null
+  lastVerifiedAt: string | null
+  tools: string[]
+  enabledTools: string[]
+}
+
+/** 运营执行快照仅包含元数据与参数哈希。 */
+export interface AdminExecutionSnapshot {
+  id: string
+  toolName: string
+  toolVersion: string
+  status: string
+  errorCode: string | null
+  argumentsHash: string
+  sideEffect: string
+  executionLocation: string
+  startedAt: string | null
+  finishedAt: string | null
+}
