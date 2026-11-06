@@ -27,6 +27,8 @@ async def list_approvals(
 
 
 @automations.get("", response_model=AutomationListResponse)
-async def list_automations(db: DB, limit: int = Query(100, ge=1, le=200)) -> AutomationListResponse:
+async def list_automations(
+    db: DB, limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)
+) -> AutomationListResponse:
     """返回自动化运行聚合。"""
-    return await admin_operations.list_automations(db, limit)
+    return await admin_operations.list_automations(db, limit, offset)

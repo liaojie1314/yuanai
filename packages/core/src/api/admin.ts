@@ -3,6 +3,9 @@
 import type {
   AdminOverview,
   AdminSession,
+  AdminPolicyInput,
+  AdminPolicyVersion,
+  AdminRunSummary,
   AdminSystemHealth,
   AdminTool,
   AdminMcpServer,
@@ -86,8 +89,8 @@ export async function patchAdminUser(
 }
 
 /** 租户列表（含成员数）。 */
-export async function listTenants(): Promise<{ tenants: TenantItem[] }> {
-  const { data } = await apiClient.get('/admin/tenants')
+export async function listTenants(limit = 100, offset = 0): Promise<{ tenants: TenantItem[] }> {
+  const { data } = await apiClient.get('/admin/tenants', { params: { limit, offset } })
   return data
 }
 
@@ -203,17 +206,18 @@ export async function reconcileDlq(
 export async function listSafetyEvents(
   kind = '',
   severity = '',
-  limit = 100
+  limit = 100,
+  offset = 0
 ): Promise<{ events: SafetyEvent[] }> {
   const { data } = await apiClient.get('/admin/safety-events', {
-    params: { kind, severity, limit },
+    params: { kind, severity, limit, offset },
   })
   return data
 }
 
 /** 执行节点列表。 */
-export async function listNodes(): Promise<{ nodes: NodeItem[] }> {
-  const { data } = await apiClient.get('/admin/nodes')
+export async function listNodes(limit = 100, offset = 0): Promise<{ nodes: NodeItem[] }> {
+  const { data } = await apiClient.get('/admin/nodes', { params: { limit, offset } })
   return data
 }
 
@@ -239,8 +243,8 @@ export async function listAdminApprovals(
 }
 
 /** 自动化成功率视图。 */
-export async function listAdminAutomations(limit = 100): Promise<AdminAutomationsPage> {
-  const { data } = await apiClient.get('/admin/automations', { params: { limit } })
+export async function listAdminAutomations(limit = 100, offset = 0): Promise<AdminAutomationsPage> {
+  const { data } = await apiClient.get('/admin/automations', { params: { limit, offset } })
   return data
 }
 
@@ -343,5 +347,38 @@ export async function deleteAdminMcp(id: string): Promise<void> {
 /** 读取运营可见的脱敏执行快照。 */
 export async function getAdminExecution(id: string): Promise<AdminExecutionSnapshot> {
   const { data } = await apiClient.get<AdminExecutionSnapshot>(`/admin/tool-executions/${id}`)
+  return data
+}
+
+/** 按真实状态和分页参数查询运行摘要。 */
+export async function listAdminRuns(
+  status = '',
+  limit = 100,
+  offset = 0
+): Promise<AdminRunSummary[]> {
+  const { data } = await apiClient.get<AdminRunSummary[]>('/admin/agent-runs', {
+    params: { status: status || undefined, limit, offset },
+  })
+  return data
+}
+
+/** 查询策略历史，层级过滤与分页由服务端执行。 */
+export async function listAdminPolicies(
+  scope = '',
+  limit = 50,
+  offset = 0
+): Promise<{ versions: AdminPolicyVersion[]; total: number }> {
+  const { data } = await apiClient.get<{ versions: AdminPolicyVersion[]; total: number }>(
+    '/admin/policies',
+    {
+      params: { scope: scope || undefined, limit, offset },
+    }
+  )
+  return data
+}
+
+/** 追加经过作用域与规则校验的新策略版本。 */
+export async function publishAdminPolicy(input: AdminPolicyInput): Promise<AdminPolicyVersion> {
+  const { data } = await apiClient.post<AdminPolicyVersion>('/admin/policies', input)
   return data
 }

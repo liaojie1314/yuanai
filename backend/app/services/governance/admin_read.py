@@ -124,7 +124,7 @@ async def patch_user(
     await db.commit()
 
 
-async def list_tenants(db: AsyncSession) -> TenantListResponse:
+async def list_tenants(db: AsyncSession, limit: int = 100, offset: int = 0) -> TenantListResponse:
     """租户列表与成员数（最新 200 条）。"""
 
     rows = (
@@ -133,7 +133,8 @@ async def list_tenants(db: AsyncSession) -> TenantListResponse:
             .outerjoin(User, User.tenant_id == Tenant.id)
             .group_by(Tenant.id)
             .order_by(Tenant.created_at.desc())
-            .limit(200)
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
     return TenantListResponse(
@@ -185,7 +186,7 @@ async def list_audit(
 
 
 async def list_safety(
-    db: AsyncSession, kind: str = "", severity: str = "", limit: int = 100
+    db: AsyncSession, kind: str = "", severity: str = "", limit: int = 100, offset: int = 0
 ) -> SafetyListResponse:
     """分页读取脱敏安全事件。"""
     stmt = select(SafetyEvent)
@@ -194,7 +195,11 @@ async def list_safety(
     if severity:
         stmt = stmt.where(SafetyEvent.severity == severity)
     rows = (
-        (await db.execute(stmt.order_by(SafetyEvent.id.desc()).limit(min(limit, 500))))
+        (
+            await db.execute(
+                stmt.order_by(SafetyEvent.id.desc()).limit(min(limit, 500)).offset(offset)
+            )
+        )
         .scalars()
         .all()
     )

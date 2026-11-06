@@ -357,3 +357,32 @@ export interface AdminSystemHealth {
   disk: { totalBytes: number; usedBytes: number; freeBytes: number } | null
   source: 'database_and_redis'
 }
+
+/** 策略发布的真实主体与规则。 */
+export interface AdminPolicyInput {
+  scope: 'platform' | 'tenant' | 'user' | 'assistant'
+  tenantId?: string | null
+  userId?: string | null
+  assistantId?: string | null
+  rules: Record<string, unknown>
+}
+
+/** 不可变策略版本。 */
+export interface AdminPolicyVersion extends AdminPolicyInput {
+  id: number
+  version: number
+  createdAt: string
+  tenantId: string | null
+  userId: string | null
+  assistantId: string | null
+}
+
+/** 运行列表只返回治理诊断入口所需的摘要。 */
+export interface AdminRunSummary {
+  id: string
+  status: string
+  model: string
+  createdAt: string
+  currentStep: number
+  errorCode: string | null
+}

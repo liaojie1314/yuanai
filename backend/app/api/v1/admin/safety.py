@@ -15,7 +15,11 @@ router = APIRouter(
 
 @router.get("", response_model=SafetyListResponse)
 async def list_safety(
-    db: DB, kind: str = "", severity: str = "", limit: int = Query(100, ge=1, le=500)
+    db: DB,
+    kind: str = "",
+    severity: str = "",
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
 ) -> SafetyListResponse:
     """返回脱敏安全事件。"""
-    return await admin_read.list_safety(db, kind, severity, limit)
+    return await admin_read.list_safety(db, kind, severity, limit, offset)

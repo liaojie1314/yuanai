@@ -8,6 +8,7 @@ from app.models.assistant import Assistant
 from app.models.policy import PolicyScope, PolicyVersion
 from app.models.user import User
 from app.services.governance import policy_service
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 async def _platform_policy(db: AsyncSession, rules: dict[str, object]) -> PolicyVersion:
@@ -53,7 +54,7 @@ async def test_run_pins_policy_versions(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="钉版本助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
     )
     db.add(assistant)
     await db.commit()
@@ -66,7 +67,7 @@ async def test_run_pins_policy_versions(
     )
     assert resp.status_code == 202, resp.text
 
-    # 起跑后发布新版本，已钉 Run 的版本引用不变（§13.2 一致性）
+    # 起跑后发布新版本，已钉 Run 的版本引用不变
     run = await db.get(AgentRun, resp.json()["id"])
     assert run is not None
     assert run.policy_version_ids == {"platform": version.id}
@@ -98,6 +99,7 @@ async def test_execution_records_policy_version(db: AsyncSession, test_user: Use
                 input_schema={"type": "object"},
                 risk_level=ToolRisk.read,
                 execution_location="either",
+                data_region="local",
             )
 
         def get_spec(self, name: str) -> object:

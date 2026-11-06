@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import DB, require_permission
 from app.models.user import User
@@ -17,9 +17,11 @@ router = APIRouter(prefix="/admin/nodes", tags=["admin"])
     response_model=NodeListResponse,
     dependencies=[Depends(require_permission("admin.nodes:read"))],
 )
-async def list_nodes(db: DB) -> NodeListResponse:
+async def list_nodes(
+    db: DB, limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)
+) -> NodeListResponse:
     """返回节点连接状态。"""
-    return await admin_operations.list_nodes(db)
+    return await admin_operations.list_nodes(db, limit, offset)
 
 
 @router.post("/{node_id}/revoke", status_code=204)

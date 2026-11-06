@@ -60,7 +60,9 @@ async def list_approvals(
     )
 
 
-async def list_automations(db: AsyncSession, limit: int = 100) -> AutomationListResponse:
+async def list_automations(
+    db: AsyncSession, limit: int = 100, offset: int = 0
+) -> AutomationListResponse:
     """聚合自动化运行数和成功数，不返回目标正文。"""
 
     rows = (
@@ -81,8 +83,9 @@ async def list_automations(db: AsyncSession, limit: int = 100) -> AutomationList
             .outerjoin(AutomationRun, AutomationRun.automation_id == Automation.id)
             .outerjoin(AgentRun, AutomationRun.agent_run_id == AgentRun.id)
             .group_by(Automation.id)
-            .order_by(Automation.created_at.desc())
+            .order_by(Automation.created_at.desc(), Automation.id.desc())
             .limit(min(limit, 200))
+            .offset(offset)
         )
     ).all()
     return AutomationListResponse(
@@ -100,7 +103,7 @@ async def list_automations(db: AsyncSession, limit: int = 100) -> AutomationList
     )
 
 
-async def list_nodes(db: AsyncSession) -> NodeListResponse:
+async def list_nodes(db: AsyncSession, limit: int = 100, offset: int = 0) -> NodeListResponse:
     """返回节点脱敏连接状态。"""
 
     rows = (
@@ -108,7 +111,8 @@ async def list_nodes(db: AsyncSession) -> NodeListResponse:
             await db.execute(
                 select(ExecutionNode)
                 .order_by(ExecutionNode.last_seen_at.desc().nullslast())
-                .limit(200)
+                .limit(min(limit, 200))
+                .offset(offset)
             )
         )
         .scalars()

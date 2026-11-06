@@ -1,13 +1,13 @@
-"""只读 Agent 运维摘要 API。"""
+"""只读 Agent 运维摘要入口。"""
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import DB, require_permission
-from app.models.agent_run import AgentRun
-from app.services.agent.metrics import hash_user_id
+from app.models.agent_run import AgentRunStatus
+from app.schemas.admin_runs import AdminRunDetail, AdminRunSummary
+from app.services.governance import admin_runs
 
 router = APIRouter(
     prefix="/admin/agent-runs",
@@ -16,34 +16,18 @@ router = APIRouter(
 )
 
 
-@router.get("")
-async def list_agent_run_summaries(db: DB) -> list[dict[str, object]]:
-    rows = await db.scalars(select(AgentRun).order_by(AgentRun.created_at.desc()).limit(100))
-    return [
-        {
-            "id": str(run.id),
-            "status": run.status.value,
-            "model": run.model,
-            "createdAt": run.created_at,
-            "currentStep": run.current_step,
-            "errorCode": run.error_code,
-        }
-        for run in rows
-    ]
+@router.get("", response_model=list[AdminRunSummary])
+async def list_agent_run_summaries(
+    db: DB,
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    status: AgentRunStatus | None = None,
+) -> list[AdminRunSummary]:
+    """返回分页运行摘要。"""
+    return await admin_runs.list_runs(db, limit, offset, status)
 
 
-@router.get("/{run_id}")
-async def get_agent_run_summary(run_id: uuid.UUID, db: DB) -> dict[str, object]:
-    run = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
-    if run is None:
-        raise HTTPException(status_code=404, detail="Agent run not found")
-    return {
-        "id": str(run.id),
-        "userIdHash": hash_user_id(run.user_id),
-        "status": run.status.value,
-        "model": run.model,
-        "currentStep": run.current_step,
-        "errorCode": run.error_code,
-        "createdAt": run.created_at,
-        "updatedAt": run.updated_at,
-    }
+@router.get("/{run_id}", response_model=AdminRunDetail)
+async def get_agent_run_summary(run_id: uuid.UUID, db: DB) -> AdminRunDetail:
+    """返回单条脱敏运行摘要。"""
+    return await admin_runs.get_run(db, run_id)

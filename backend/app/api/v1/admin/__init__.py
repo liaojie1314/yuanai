@@ -10,6 +10,7 @@ from app.api.v1.admin import (
     models,
     nodes,
     overview,
+    policies,
     queues,
     safety,
     session,
@@ -21,6 +22,7 @@ from app.api.v1.admin import (
 
 ALL_ROUTERS = (
     overview.router,
+    policies.router,
     users.router,
     tenants.router,
     models.router,
