@@ -12,6 +12,7 @@ from app.models.policy import PolicyScope, PolicyVersion
 from app.services.agent.coordinator import AgentCoordinator
 from app.services.ai_service import ContentDelta, ModelCompleted
 from app.services.governance import budget_service, flag_service, policy_service
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_budget_enforcement import _run_row
 from tests.integration.test_kill_switch import (
     _ModelScript,

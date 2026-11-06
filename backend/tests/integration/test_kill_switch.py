@@ -26,6 +26,7 @@ from app.services.governance import flag_service
 from app.services.governance.flag_service import AGENT_PAUSED_KEY, upsert_flag
 from app.tools.contracts import ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -90,6 +91,7 @@ def _web_search_registry() -> ToolRegistry:
                 "additionalProperties": False,
             },
             risk_level=ToolRisk.read,
+            data_region="local",
             execution_location="cloud",
             timeout_seconds=30,
         ),
@@ -116,7 +118,7 @@ async def _persisted_run(db: AsyncSession, user: User) -> AgentRun:
         user_id=user.id,
         tenant_id=user.tenant_id,
         name="kill-switch 助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
         is_default=True,
     )
     db.add(assistant)
@@ -127,7 +129,7 @@ async def _persisted_run(db: AsyncSession, user: User) -> AgentRun:
         tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="验证 kill switch",
-        model="agnes-2.5-flash",
+        model="runtime-test-model",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -208,7 +210,7 @@ async def test_agent_paused_flag_rejects_new_run_creation(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="暂停助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
         is_default=True,
     )
     db.add(assistant)
@@ -234,7 +236,7 @@ async def test_user_agent_paused_column_rejects_new_run_creation(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="个人暂停助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
         is_default=True,
     )
     db.add(assistant)

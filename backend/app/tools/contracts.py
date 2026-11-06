@@ -114,8 +114,10 @@ class ToolSpec(BaseModel):
     input_schema: dict[str, object]
     output_schema: dict[str, object] | None = None
     risk_level: ToolRisk
-    # 该工具允许处理的最高数据分级（phase-8 §10）；policy ceiling 超过即拒绝
+    # 该工具允许处理的最高数据分级；policy ceiling 超过即拒绝。
     data_classification: Literal["public", "personal", "sensitive", "restricted"] = "personal"
+    # 由可信注册代码声明实际数据目的地区，未知时不能从进程执行位置推断。
+    data_region: str | None = Field(default=None, min_length=1, max_length=64)
     execution_location: Literal["cloud", "desktop", "either"]
     timeout_seconds: int = Field(default=30, ge=0, le=300)
     idempotent: bool = True

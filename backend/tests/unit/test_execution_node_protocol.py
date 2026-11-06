@@ -22,6 +22,7 @@ from app.services.tool_runtime_service import (
     verify_node_challenge,
 )
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_node_region  # noqa: F401
 
 
 def _private_key() -> Ed25519PrivateKey:

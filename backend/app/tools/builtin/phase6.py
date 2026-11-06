@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.file import File
 from app.services.file_extract_service import extract_preview, preview_context
-from app.services.storage_service import storage
+from app.services.storage_service import LocalStorageService, storage
 from app.services.tools.browser_worker import (
     BrowserWorkerError,
     browser_artifact_output,
@@ -77,6 +77,7 @@ FILE_READ_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     required_scopes={"files.read"},
     tags={"files"},
@@ -98,6 +99,7 @@ FILE_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
     required_scopes={"workspace.write"},
@@ -116,6 +118,7 @@ CODE_EXECUTE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local",
     timeout_seconds=15,
     max_output_bytes=16 * 1024,
     tags={"code", "sandbox"},

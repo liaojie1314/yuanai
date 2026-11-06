@@ -13,6 +13,7 @@ from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.ai_service import ModelCompleted, UsageDelta
 from app.services.governance import budget_service, policy_service
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _persisted_run, _web_search_registry
 
 
@@ -62,7 +63,7 @@ async def test_concurrency_limit_counts_run_between_model_and_tool(
         tenant_id=test_user.tenant_id,
         assistant_id=running.assistant_id,
         goal="并发",
-        model="agnes-2.5-flash",
+        model="runtime-test-model",
     )
     db.add(other)
     other.model_prices = {"input": 1.0, "output": 1.0}

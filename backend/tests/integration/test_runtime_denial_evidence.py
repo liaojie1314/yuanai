@@ -10,6 +10,7 @@ from app.models.safety_event import SafetyEvent
 from app.models.user import User
 from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.ai_service import ModelCompleted
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _ModelScript, _persisted_run, _web_search_registry
 
 

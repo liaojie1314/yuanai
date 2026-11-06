@@ -11,6 +11,7 @@ from app.services import ai_service
 from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.ai_service import ModelCompleted, UsageDelta
 from app.services.governance import budget_service
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _persisted_run, _web_search_registry
 
 

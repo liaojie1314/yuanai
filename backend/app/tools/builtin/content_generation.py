@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.models.file import File
 from app.services.knowledge_ocr import OcrUnavailableError, resolve_ocr_backend
 from app.services.knowledge_parse import UnsupportedDocumentError, parse_document
-from app.services.storage_service import storage
+from app.services.storage_service import LocalStorageService, storage
 from app.tools.contracts import (
     SideEffect,
     ToolContext,
@@ -70,6 +70,7 @@ _IMAGE_OCR_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=60,
     max_output_bytes=48 * 1024,
     required_scopes={"files.read"},
@@ -104,6 +105,7 @@ _DOCX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
     required_scopes={"workspace.write"},
@@ -148,6 +150,7 @@ _XLSX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
     required_scopes={"workspace.write"},
@@ -187,6 +190,7 @@ _PPTX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
     required_scopes={"workspace.write"},

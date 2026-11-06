@@ -14,6 +14,7 @@ from app.services.governance import (
     model_registry_service,
     policy_service,
 )
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _persisted_run
 
 

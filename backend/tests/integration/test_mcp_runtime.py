@@ -21,6 +21,7 @@ from app.models.tool_runtime import (
 from app.services.secret_store import DatabaseSecretStore, TenantSecretStore
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_mcp_region  # noqa: F401
 
 
 def _mcp_response(*, changed: bool = False) -> dict[str, object]:

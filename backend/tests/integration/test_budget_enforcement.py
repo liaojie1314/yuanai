@@ -16,13 +16,17 @@ from app.models.user import User
 from app.services.governance import budget_service
 from app.services.governance.budget_service import BudgetExceededError
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 async def _run_row(
     db: AsyncSession, user: User, cost_cny: Decimal = Decimal("0"), status=AgentRunStatus.succeeded
 ) -> AgentRun:
     assistant = Assistant(
-        user_id=user.id, tenant_id=user.tenant_id, name="预算测试", default_model="agnes-2.5-flash"
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        name="预算测试",
+        default_model="runtime-test-model",
     )
     db.add(assistant)
     await db.flush()
@@ -31,7 +35,7 @@ async def _run_row(
         tenant_id=user.tenant_id,
         assistant_id=assistant.id,
         goal="预算测试",
-        model="deepseek-v4-flash",
+        model="runtime-test-large-model",
         status=status,
         estimated_cost_cny=cost_cny,
     )
@@ -121,7 +125,7 @@ async def test_effective_budgets_takes_minimum(db: AsyncSession, test_user: User
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="自动化所属助理",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
     )
     db.add(assistant)
     await db.flush()
@@ -156,7 +160,7 @@ async def test_waiting_budget_release_after_window_reset(
 
     run = await _run_row(db, test_user, status=AgentRunStatus.waiting_budget)
     run.model_prices = {"input": 1.0, "output": 2.0}
-    run.model = "agnes-2.5-flash"
+    run.model = "runtime-test-model"
     db.add(UserBudget(user_id=str(test_user.id), daily_cost_cny_limit=Decimal("100")))
     await db.commit()
 
@@ -170,11 +174,11 @@ async def test_waiting_budget_release_after_window_reset(
     monkeypatch.setattr(module, "AsyncSessionLocal", TestSessionLocal)
     monkeypatch.setattr(module, "AgentQueue", lambda client=None: FakeQueue())
 
-    run.model = "deepseek-v4-flash"
+    run.model = "runtime-test-large-model"
     await db.commit()
     assert await module._release_waiting_budget(test_user.id, run.id) is False
     assert enqueued == []
-    run.model = "agnes-2.5-flash"
+    run.model = "runtime-test-model"
     await db.commit()
     assert await module._release_waiting_budget(test_user.id, run.id) is True
     assert enqueued == [(test_user.id, run.id)]

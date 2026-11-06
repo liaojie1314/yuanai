@@ -19,6 +19,7 @@ def _spec(
         input_schema={"type": "object"},
         risk_level=risk,
         data_classification=classification,  # type: ignore[arg-type]
+        data_region="local",
         execution_location="cloud",
     )
 

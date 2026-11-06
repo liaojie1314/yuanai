@@ -14,6 +14,7 @@ from app.models.model_config import ModelConfig
 from app.models.user import User
 from app.services.governance import budget_service
 from app.services.governance.tenant_service import ensure_personal_tenant
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _persisted_run
 
 
@@ -52,7 +53,9 @@ async def test_deleted_run_still_uses_global_model_daily_quota(
     """删除一个用户的业务数据不能给另一个用户重新放出模型日额度。"""
     run = await _persisted_run(db, test_user)
     run.model_prices = {"input": 1.0, "output": 1.0}
-    db.add(ModelConfig(model_key=run.model, daily_token_limit=4196))
+    model_config = await db.get(ModelConfig, run.model)
+    assert model_config is not None
+    model_config.daily_token_limit = 4196
     await db.commit()
     await budget_service.reserve_model_call(
         db,

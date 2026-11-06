@@ -64,30 +64,42 @@ async def test_gray_tenant_allowlist_excludes_others(db: AsyncSession, test_user
 
 
 async def test_fallback_used_when_compatible_and_recorded(
-    client: AsyncClient, db: AsyncSession, test_user: User, auth_headers: dict[str, str]
+    client: AsyncClient,
+    db: AsyncSession,
+    test_user: User,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """deepseek-v4-flash 关停并 fallback 到同能力的 deepseek-v4-pro。"""
+    """source-test-model 关停并 fallback 到同能力的 fallback-test-model。"""
 
+    monkeypatch.setattr(
+        model_registry_service,
+        "AVAILABLE_MODELS",
+        [
+            {"id": "source-test-model", "context_length": 128000},
+            {"id": "fallback-test-model", "context_length": 128000},
+        ],
+    )
     db.add(
         ModelConfig(
-            model_key="deepseek-v4-flash",
+            model_key="source-test-model",
             enabled=False,
-            fallback_model_key="deepseek-v4-pro",
+            fallback_model_key="fallback-test-model",
         )
     )
     await db.commit()
 
-    db.add(ModelConfig(model_key="deepseek-v4-pro", data_region="local"))
+    db.add(ModelConfig(model_key="fallback-test-model", data_region="local"))
     await db.commit()
-    actual, reason = await model_registry_service.resolve_model(db, "deepseek-v4-flash", test_user)
-    assert actual == "deepseek-v4-pro"
+    actual, reason = await model_registry_service.resolve_model(db, "source-test-model", test_user)
+    assert actual == "fallback-test-model"
     assert reason is not None and "MODEL_DISABLED" in reason
 
     assistant = Assistant(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="fallback 助理",
-        default_model="deepseek-v4-flash",
+        default_model="source-test-model",
     )
     db.add(assistant)
     await db.commit()
@@ -100,8 +112,8 @@ async def test_fallback_used_when_compatible_and_recorded(
     assert resp.status_code == 202, resp.text
     run = await db.get(AgentRun, resp.json()["id"])
     assert run is not None
-    assert run.requested_model == "deepseek-v4-flash"
-    assert run.model == "deepseek-v4-pro"
+    assert run.requested_model == "source-test-model"
+    assert run.model == "fallback-test-model"
 
 
 async def test_incompatible_fallback_rejected(db: AsyncSession, test_user: User) -> None:

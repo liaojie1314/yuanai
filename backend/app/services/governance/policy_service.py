@@ -242,13 +242,10 @@ def tool_decision(
     if ceiling is not None and classification is not None:
         if _CLASS_RANK[classification] > _CLASS_RANK[ceiling]:
             return False, "DATA_CLASSIFICATION_DENIED"
-    regions = rules.get("allowed_data_regions")
-    location = execution_location or spec.execution_location
-    if regions is not None and "local" not in regions and location == "desktop":
-        return False, "DATA_REGION_DENIED"
-    if regions is not None and location == "mcp_remote":
+    regions = rules.get("allowed_data_regions", ["local"])
+    if spec.data_region is None:
         return False, "DATA_REGION_UNKNOWN"
-    if regions is not None and location == "cloud" and "local" not in regions:
+    if regions is not None and spec.data_region not in regions:
         return False, "DATA_REGION_DENIED"
     domains = rules.get("allowed_domains")
     if domains is not None and (spec.name == "web_search" or "browser" in spec.tags):

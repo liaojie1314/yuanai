@@ -163,7 +163,7 @@ async def resolve_model(
         if fallback_spec is None or not capability_compatible(requested_spec, fallback_spec):
             raise
         await check_model_available(db, fallback_key, user)
-        await check_region(db, fallback_key, policy, require_known=True)
+        await check_region(db, fallback_key, policy)
         return fallback_key, f"{error.code}:FallbackTo:{fallback_key}"
 
 
@@ -214,15 +214,10 @@ async def check_region(
     db: AsyncSession,
     model: str,
     policy: policy_service.EffectivePolicy | None,
-    *,
-    require_known: bool = False,
 ) -> None:
-    """回退或显式区域约束必须有已配置区域，未知供应商位置不能视为本地。"""
+    """默认只允许本地；所有模型必须有可信地区配置，未知目的地区拒绝。"""
     config = await db.get(ModelConfig, model, populate_existing=True)
     region = config.data_region if config else None
-    configured = policy is not None and "allowed_data_regions" in policy.rules
-    if not require_known and not configured:
-        return
     allowed = policy.rules.get("allowed_data_regions", ["local"]) if policy else ["local"]
     if region is None or (allowed is not None and region not in allowed):
         raise ModelGovernanceError("MODEL_REGION_DENIED", model)

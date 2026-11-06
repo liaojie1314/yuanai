@@ -27,6 +27,7 @@ from app.services.ai_service import (
 from app.tools.contracts import ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 from tests.integration.test_kill_switch import _persisted_run
 from tests.unit.test_execution_node_protocol import _registered_node
 
@@ -81,6 +82,7 @@ async def test_each_tool_rechecks_budget_after_independent_update(
                 description="合成工具",
                 input_schema={"type": "object"},
                 risk_level=ToolRisk.read,
+                data_region="local",
                 execution_location="cloud",
             ),
             handler,
@@ -130,6 +132,7 @@ async def test_next_desktop_tool_cannot_dispatch_after_time_exhausted(
             description="合成工具",
             input_schema={"type": "object"},
             risk_level=ToolRisk.read,
+            data_region="local",
             execution_location="cloud",
         ),
         first,
@@ -187,12 +190,9 @@ async def test_recovery_does_not_requeue_known_admission_blocks(
     run = await _persisted_run(db, test_user)
     run.status = AgentRunStatus.waiting_budget
     run.model_prices = {"input": 1.0, "output": 1.0}
-    model = ModelConfig(
-        model_key=run.model,
-        data_region="local",
-        daily_token_limit=100 if blocked_by == "model_daily" else None,
-    )
-    db.add(model)
+    model = await db.get(ModelConfig, run.model)
+    assert model is not None
+    model.daily_token_limit = 100 if blocked_by == "model_daily" else None
     running = None
     if blocked_by == "concurrency":
         policy = PolicyVersion(
@@ -241,13 +241,13 @@ async def test_desktop_deadline_never_commits_queued_execution(
 
     run = await _persisted_run(db, test_user)
     service = ToolRuntimeService()
-    node, _, _ = await _registered_node(service, db, test_user, capabilities=["browser_open_url"])
+    node, _, _ = await _registered_node(service, db, test_user, capabilities=["read_clipboard"])
     await db.commit()
     execution = await service.create_execution(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
-        tool_name="browser_open_url",
-        arguments={"url": "https://example.com"},
+        tool_name="read_clipboard",
+        arguments={},
         execution_location="desktop",
         node_id=node.id,
         run_id=run.id,
@@ -264,7 +264,7 @@ async def test_desktop_deadline_never_commits_queued_execution(
             await other.scalar(
                 select(func.count(SafetyEvent.id)).where(
                     SafetyEvent.kind == "budget_exceeded",
-                    SafetyEvent.subject_id == "browser_open_url",
+                    SafetyEvent.subject_id == "read_clipboard",
                 )
             )
             == 1
