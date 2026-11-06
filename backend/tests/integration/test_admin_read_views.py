@@ -71,3 +71,30 @@ async def test_tenants_and_safety_empty_views_are_valid(
     )
     assert events.status_code == 200
     assert events.json()["events"] == []
+
+
+async def test_audit_and_safety_hide_unapproved_content_fields(
+    client: AsyncClient,
+    db: AsyncSession,
+    admin_auth_headers: dict[str, str],
+) -> None:
+    """历史事件的任意 detail 字段不能绕过后台默认脱敏边界。"""
+    from app.services.governance import audit_service, flag_service
+
+    detail = {
+        "code": "SYNTHETIC_ERROR",
+        "content": "private synthetic content",
+        "secret": "synthetic-token",
+    }
+    await audit_service.record(db, action="test.redaction", detail=detail)
+    await flag_service.record_safety_event(db, kind="test.redaction", detail=detail)
+    await db.commit()
+    for path in (
+        "/api/v1/admin/audit-log?action=test.redaction",
+        "/api/v1/admin/safety-events?kind=test.redaction",
+    ):
+        response = await client.get(path, headers=admin_auth_headers)
+        assert response.status_code == 200
+        assert "private synthetic content" not in response.text
+        assert "synthetic-token" not in response.text
+        assert response.json()["events"][0]["detail"]["code"] == "SYNTHETIC_ERROR"

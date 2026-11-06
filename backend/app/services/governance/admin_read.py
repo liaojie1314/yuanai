@@ -25,6 +25,36 @@ from app.services.governance import audit_service
 from app.services.governance.tenant_service import validate_role
 
 
+def _public_detail(detail: dict[str, object] | None) -> dict[str, object]:
+    """事件生产者的任意正文不自动成为运营可读内容，只公开治理元数据。"""
+    allowed = {
+        "code",
+        "error_code",
+        "enabled",
+        "created",
+        "state",
+        "limit",
+        "role",
+        "isActive",
+        "model",
+        "tool",
+        "source_run_id",
+        "source_step",
+        "arguments_hash",
+        "note_hash",
+        "reenqueue",
+        "scope",
+        "version",
+        "requested_model",
+        "actual_model",
+    }
+    return {
+        key: value
+        for key, value in (detail or {}).items()
+        if key in allowed and isinstance(value, (str, int, float, bool))
+    }
+
+
 async def list_users(
     db: AsyncSession,
     q: str = "",
@@ -145,7 +175,7 @@ async def list_audit(
                 resource_type=e.resource_type,
                 resource_id=e.resource_id,
                 outcome=e.outcome,
-                detail=e.detail,
+                detail=_public_detail(e.detail),
             )
             for e in rows
         ],
@@ -178,7 +208,7 @@ async def list_safety(
                 tenant_id=e.tenant_id,
                 subject_type=e.subject_type,
                 subject_id=e.subject_id,
-                detail=e.detail,
+                detail=_public_detail(e.detail),
                 created_at=e.created_at.isoformat(),
             )
             for e in rows
