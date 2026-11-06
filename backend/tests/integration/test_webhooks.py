@@ -27,6 +27,7 @@ from app.services.webhook_service import (
     compute_signature,
 )
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 _SECRET_STORE_KEY = "test-webhook-secret-store-key"
 
@@ -135,7 +136,7 @@ async def _create_assistant(client: AsyncClient, headers: dict[str, str]) -> str
     response = await client.post(
         "/api/v1/agent/assistants",
         headers=headers,
-        json={"name": "Webhook", "defaultModel": "deepseek-v4-flash"},
+        json={"name": "Webhook", "defaultModel": "runtime-test-model"},
     )
     assert response.status_code == 201
     return response.json()["id"]
