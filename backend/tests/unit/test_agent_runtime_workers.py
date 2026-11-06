@@ -618,3 +618,24 @@ async def test_consumption_counts_only_handler_dispatch() -> None:
     assert len(keys) == 1
     assert redis.values[keys[0]] == "1"
     assert redis.expiry[keys[0]] == 180
+
+
+async def test_consumption_telemetry_failure_does_not_skip_handler() -> None:
+    """消费统计失败不能让已经取得有效租约的任务被跳过。"""
+
+    class FailingCounterRedis(FakeRedis):
+        async def incr(self, key: str) -> int:
+            raise OSError("synthetic metrics outage")
+
+    redis = FailingCounterRedis()
+    queue = AgentQueue(redis)
+    calls = []
+
+    async def handler(item: QueueItem, _token: CancellationToken) -> None:
+        calls.append(item.run_id)
+
+    user_id, run_id = uuid.uuid4(), uuid.uuid4()
+    await queue.enqueue(user_id, run_id)
+    assert await AgentWorker(queue, handler).run_once(asyncio.Event())
+    assert calls == [run_id]
+    assert await queue.lease_owner(user_id, run_id) is None

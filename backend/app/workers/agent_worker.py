@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from opentelemetry import context as otel_context
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -220,7 +221,10 @@ class AgentWorker:
         )
         try:
             await token.raise_if_cancelled()
-            await self._queue.record_consumption()
+            try:
+                await self._queue.record_consumption()
+            except (RedisError, OSError):
+                logger.warning("Agent consumption telemetry unavailable", exc_info=True)
             await self._handler(item, token)
         except AgentRunCancelledError:
             logger.info("Agent Run %s cancelled", item.run_id)
