@@ -209,7 +209,5 @@ GOV_KILL_SWITCH_ACTIONS_TOTAL = Counter(
 )
 # 限流触发（按入口面）
 GOV_RATE_LIMITED_TOTAL = Counter("gov_rate_limited_total", "限流触发计数", ("surface",))
-# redaction 丢弃的非白名单 span attribute 计数（无标签，避免高基数）
-GOV_REDACTION_DROPPED_TOTAL = Counter("gov_redaction_dropped_total", "脱敏丢弃计数", ())
 # DLQ 入队（按来源）
 GOV_DLQ_TOTAL = Counter("gov_dlq_total", "死信入队计数", ("reason",))

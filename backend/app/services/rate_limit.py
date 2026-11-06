@@ -1,13 +1,15 @@
-"""共享限流：自然分钟桶（抽自 WebhookGuard 语义，phase-8 §9.2 四面限流）。"""
+"""通用可用性限流与独立持久化拒绝证据。"""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.redis import redis_client
 from app.models.safety_event import SafetySeverity
+from app.models.user import User
+from app.services.governance import audit_service
 from app.services.governance.flag_service import record_safety_event
 from app.services.governance.gov_metrics import GOV_RATE_LIMITED_TOTAL
 
@@ -33,6 +35,7 @@ async def enforce(
     surface: str,
     identity: str,
     limit_per_minute: int,
+    actor: User | None = None,
 ) -> None:
     """按 (surface, identity) 的分钟桶限流；超限抛 RateLimitExceededError。
 
@@ -49,13 +52,27 @@ async def enforce(
         return
     if count > limit_per_minute:
         GOV_RATE_LIMITED_TOTAL.inc(surface=surface)
-        await record_safety_event(
+        # 独立事务保存拒绝证据，HTTP 异常导致外层回滚时仍可追踪。
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as evidence:
+            await record_safety_event(
+                evidence,
+                kind="rate_limited",
+                severity=SafetySeverity.info,
+                user_id=actor.id if actor else None,
+                tenant_id=actor.tenant_id if actor else None,
+                subject_type="surface",
+                subject_id=surface,
+                detail={"limit": limit_per_minute},
+            )
+            await evidence.commit()
+        await audit_service.record_outside_transaction(
             db,
-            kind="rate_limited",
-            severity=SafetySeverity.info,
-            subject_type="surface",
-            subject_id=surface,
-            detail={"identity": identity, "limit": limit_per_minute},
+            action="governance.rate_limited",
+            actor=actor,
+            resource_type="surface",
+            resource_id=surface,
+            outcome="denied",
+            detail={"limit": limit_per_minute},
         )
         raise RateLimitExceededError(surface)
 

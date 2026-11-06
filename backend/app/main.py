@@ -3,12 +3,13 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from app.api.rate_limits import enforce_request_limits
 from app.api.v1 import (
     admin,
     admin_agent,
@@ -102,6 +103,7 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
+    dependencies=[Depends(enforce_request_limits)],
 )
 
 app.add_middleware(
