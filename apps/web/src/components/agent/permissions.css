@@ -1,0 +1,196 @@
+.permissions-center {
+  --permissions-line: color-mix(in srgb, var(--fg2) 20%, transparent);
+}
+.permissions-body {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.permissions-panel {
+  padding: 22px;
+  margin-bottom: 20px;
+  border: 1px solid var(--permissions-line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.permissions-panel h2,
+.permissions-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.permissions-panel p,
+.permissions-dialog p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg2);
+  line-height: 1.6;
+}
+.permissions-controls,
+.permissions-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.permissions-actions,
+.permissions-dialog-actions,
+.permissions-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.permissions-button {
+  background: var(--elevated);
+  color: var(--fg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.permissions-danger {
+  color: color-mix(in srgb, var(--error) 50%, var(--fg));
+  background: color-mix(in srgb, var(--error) 8%, var(--surface));
+}
+.permissions-confirm {
+  color: var(--fg);
+  background: var(--elevated);
+  border: 1px solid var(--brand);
+  font-weight: 600;
+}
+.permissions-panel .permissions-paused {
+  color: color-mix(in srgb, var(--warn) 50%, var(--fg));
+}
+.permissions-panel .permissions-running {
+  color: color-mix(in srgb, var(--success) 50%, var(--fg));
+}
+.permissions-notice {
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border-radius: 10px;
+  background: var(--elevated);
+  color: var(--fg);
+}
+.permissions-error,
+.permissions-panel .permissions-error,
+.permissions-dialog .permissions-error {
+  color: color-mix(in srgb, var(--error) 50%, var(--fg));
+  margin-block: 16px;
+}
+.permissions-counts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.permissions-count {
+  padding: 18px;
+  text-align: left;
+  border: 1px solid var(--permissions-line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg2);
+  cursor: pointer;
+}
+.permissions-count strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 25px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.permissions-count[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--elevated);
+}
+.permissions-table-scroll {
+  position: relative;
+  margin-top: 20px;
+  overflow-x: auto;
+}
+.permissions-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.permissions-table-scroll th {
+  color: var(--fg2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.permissions-table-scroll th,
+.permissions-table-scroll td {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--permissions-line);
+  vertical-align: top;
+}
+.permissions-table-scroll td {
+  min-width: 100px;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+.permissions-table-scroll td strong {
+  font-weight: 500;
+}
+.permissions-table-scroll td small,
+.permissions-table-scroll td a {
+  display: block;
+  margin-top: 5px;
+}
+.permissions-table-scroll td small {
+  color: var(--fg2);
+}
+.permissions-scope {
+  display: inline-block;
+  margin: 0 5px 5px 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--elevated);
+}
+.permissions-manage {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.permissions-pagination {
+  justify-content: flex-end;
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--fg2);
+}
+.permissions-empty {
+  padding: 44px 12px;
+  text-align: center;
+}
+.permissions-dialog {
+  width: min(460px, calc(100vw - 32px));
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--permissions-line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--fg);
+}
+.permissions-dialog::backdrop {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+}
+.permissions-dialog-actions {
+  margin-top: 24px;
+  justify-content: flex-end;
+}
+.permissions-center :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+@media (max-width: 850px) {
+  .permissions-controls,
+  .permissions-list-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .permissions-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .permissions-panel {
+    padding: 16px;
+  }
+}

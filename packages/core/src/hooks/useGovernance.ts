@@ -2,7 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
-import type { DiagnosticRetry, DiagnosticsGrant, RunDiagnostic } from '@yuanai/types'
+import type {
+  DiagnosticRetry,
+  DiagnosticsGrant,
+  MePermissionKind,
+  MePermissions,
+  RunDiagnostic,
+} from '@yuanai/types'
 
 import { useAuthStore } from '../stores/auth.store'
 import * as adminApi from '../api/admin'
@@ -137,12 +143,17 @@ export function useSafetyEvents(kind = '') {
 }
 
 /** 读取权限总览。 */
-export function useMyPermissions() {
+export function useMyPermissions(
+  kind?: MePermissionKind,
+  page = 0
+): UseQueryResult<MePermissions, Error> {
   const accessToken = useAuthStore((s) => s.accessToken)
+  const userId = useAuthStore((s) => s.user?.id)
   return useQuery({
-    queryKey: ['me', 'permissions'],
-    queryFn: () => meApi.getMyPermissions(),
-    enabled: Boolean(accessToken),
+    queryKey: ['me', 'permissions', userId, kind ?? 'all', page],
+    queryFn: () => meApi.getMyPermissions(kind, 20, page * 20),
+    enabled: Boolean(accessToken && userId),
+    retry: false,
   })
 }
 
@@ -150,12 +161,31 @@ export function useMyPermissions() {
  * 切换全部 Agent 执行的暂停状态
  * @returns 暂停/恢复后自动刷新总览
  */
-export function useAgentPauseToggle() {
+export function useAgentPauseToggle(): UseMutationResult<void, Error, boolean> {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (paused: boolean) => meApi.setAgentPaused(paused),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['me', 'permissions'] })
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['me', 'permissions'] })
+    },
+  })
+}
+
+/** 批量撤销后刷新权限及原管理页缓存，失败时也重新读取实际状态。 */
+export function useRevokeAll(): UseMutationResult<
+  { revoked: number },
+  Error,
+  'connections' | 'devices'
+> {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: meApi.revokeAll,
+    onSettled: async () => {
+      await Promise.all(
+        ['me', 'tool-connections', 'execution-nodes', 'resource-grants', 'mcp-servers'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] })
+        )
+      )
     },
   })
 }

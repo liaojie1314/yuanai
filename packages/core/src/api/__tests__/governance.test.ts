@@ -36,7 +36,14 @@ const handlers = [
     expect(body['state']).toBe('open')
     return new HttpResponse(null, { status: 204 })
   }),
-  http.get(`${BASE}/me/permissions`, () => HttpResponse.json({ items: [], agentPaused: false })),
+  http.get(`${BASE}/me/permissions`, () =>
+    HttpResponse.json({
+      items: [],
+      total: 0,
+      counts: { tool: 0, connection: 0, device: 0, memory: 0, automation: 0 },
+      agentPaused: false,
+    })
+  ),
   http.put(`${BASE}/me/budgets`, async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>
     expect(body['monthlyCostCnyLimit']).toBe(10)
@@ -64,6 +71,21 @@ describe('governance api clients', () => {
     expect(perms.agentPaused).toBe(false)
     const saved = await meApi.putMyBudgets({ monthlyCostCnyLimit: 10 })
     expect(saved.monthlyCostCnyLimit).toBe(10)
+  })
+
+  it('权限分页参数与撤销数量按实际接口传递', async () => {
+    server.use(
+      http.get(`${BASE}/me/permissions`, ({ request }) => {
+        const params = new URL(request.url).searchParams
+        expect(params.get('kind')).toBe('connection')
+        expect(params.get('limit')).toBe('20')
+        expect(params.get('offset')).toBe('40')
+        return HttpResponse.json({ items: [], total: 41, agentPaused: false })
+      }),
+      http.post(`${BASE}/me/revoke-all/connections`, () => HttpResponse.json({ revoked: 2 }))
+    )
+    expect((await meApi.getMyPermissions('connection', 20, 40)).total).toBe(41)
+    expect(await meApi.revokeAll('connections')).toEqual({ revoked: 2 })
   })
 
   it('诊断契约保留哈希、精确授权时限和新运行标识', async () => {

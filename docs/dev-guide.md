@@ -476,3 +476,24 @@ pnpm --filter @yuanai/admin test:e2e
 可用 `ADMIN_BASE_URL` 覆盖后台测试地址，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`
 指定已有浏览器。未提供凭据时该真实测试明确跳过，不计为验收通过。不要把凭据、TOTP 密钥
 或恢复码提交到仓库。截图在成功登录后的总览页生成，登录过程不录制 trace。
+
+## 用户权限中心
+
+在 Web 对话页的「设置与账号 → 权限总览」进入 `/agent/permissions`。页面按工具授权、
+连接、设备、记忆和自动化分页展示自己的授权范围、执行位置、有效期与最近运行；管理入口
+返回已有工具、记忆或自动化中心。没有历史使用记录时显示「未记录」。
+
+「暂停全部 Agent」阻断当前账户的新任务和后续执行步骤，可通过同一入口恢复。
+「撤销全部连接」停用连接及已接入的 MCP 服务；「撤销全部设备」使设备配对和会话凭据
+失效，并取消尚未开始的节点任务。三项操作均先确认，再显示服务端实际结果和更新后的列表。
+
+页面沿用 Web 设置中的语言与明暗主题。真实验收使用专用合成账户（未暂停且没有连接），
+在本地环境设置 `PERMISSIONS_E2E_EMAIL`、`PERMISSIONS_E2E_PASSWORD` 和已有系统浏览器的
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 后运行：
+
+```bash
+pnpm --filter @yuanai/web test:e2e permissions-real --project=chromium
+```
+
+该用例创建并清理自己的合成连接，核对暂停恢复、撤销反馈、英文文档语言以及窄屏表格。
+未提供专用账户时明确跳过；登录过程关闭录像和 trace，截图只在权限页生成。

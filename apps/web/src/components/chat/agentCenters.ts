@@ -35,4 +35,5 @@ export const AGENT_CENTERS: readonly AgentCenterEntry[] = [
   { href: '/agent/automations', labelKey: 'automations.title', icon: Repeat },
   { href: '/agent/runs', labelKey: 'chat.sidebar.agentRuns', icon: ListChecks },
   { href: '/agent/approvals', labelKey: 'chat.sidebar.agentApprovals', icon: ShieldCheck },
+  { href: '/agent/permissions', labelKey: 'permissions.title', icon: ShieldCheck },
 ]

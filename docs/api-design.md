@@ -1301,6 +1301,29 @@ signature = HMAC-SHA256(secret, f"{timestamp}.{raw_body}").hexdigest()
 
 ---
 
+## 用户权限与紧急控制 `/me`
+
+以下接口仅处理当前用户及其租户的资源，不能通过请求参数指定其他用户。
+
+| 方法 | 路径                         | 输入                                                                                                  | 响应                                                    |
+| ---- | ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| GET  | `/me/permissions`            | 可选 `kind=tool\|connection\|device\|memory\|automation`、`limit`（1–100，默认50）、`offset`（默认0） | `items`、`total`、完整分类 `counts`、`agentPaused`      |
+| POST | `/me/agent-pause`            | `{ "paused": true }`，仅接受布尔值                                                                    | `{ "agentPaused": true }`                               |
+| POST | `/me/revoke-all/connections` | 无请求体                                                                                              | `{ "revoked": 2 }`，包含连接和独立 MCP 服务的实际处理数 |
+| POST | `/me/revoke-all/devices`     | 无请求体                                                                                              | `{ "revoked": 1 }`                                      |
+
+授权条目包含 `id`、`kind`、`name`、`scopes`、`executionLocation`、`grantedAt`、`expiresAt`、
+`lastUsedAt`、`lastRunId` 与 `revocable`。位置为 `cloud`、`desktop` 或 `per_tool`；
+最近使用未知时返回 `null`。响应不包含凭据、节点公钥、本机路径、记忆正文或自动化目标。
+记录只表示已配置的授权，实际执行仍须通过平台策略、助理策略和审批。
+
+个人暂停由运行时准入和步骤检查读取；暂停后的工具请求返回 `422 AGENT_PAUSED`。
+撤销复用既有连接和节点服务，写入逐资源审计，保留原执行历史。设备撤销还更新令牌版本、
+清除配对挑战并取消尚未开始的任务。重复撤销已经无可处理资源时返回 `revoked: 0`。
+用户主动诊断授权和撤销继续使用 `/me/diagnostics/grant` 与 `/me/diagnostics/{id}/revoke`。
+
+---
+
 ## 通用约定
 
 ### 分页规范

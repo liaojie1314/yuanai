@@ -840,5 +840,73 @@
     "disableDescription": "Enter a new, unused authenticator code to disable two-step verification.",
     "cancel": "Cancel",
     "desktopRequired": "Sign in on the web to complete two-step verification."
+  },
+  "permissions": {
+    "title": "Permissions overview",
+    "description": "Review your tools, connections, devices, memories and automations.",
+    "approvals": "Review approvals",
+    "controls": "Personal emergency controls",
+    "running": "Agent execution is available",
+    "paused": "Agent execution is paused",
+    "actions": {
+      "pause": "Pause all agents",
+      "resume": "Resume agents",
+      "connections": "Revoke all connections",
+      "devices": "Revoke all devices"
+    },
+    "confirmations": {
+      "pause": "Pause new tasks and subsequent execution steps for your account. You can resume them later.",
+      "resume": "Allow your agents to accept tasks and continue under the current policies.",
+      "connections": "Revoke your current connections and pause connected MCP servers to block subsequent calls. You can reconnect them later.",
+      "devices": "Revoke your devices and cancel jobs that have not started. Using a device again requires pairing it again."
+    },
+    "pausedNotice": "Your agents are paused for new tasks and subsequent execution steps.",
+    "resumedNotice": "Agent execution has resumed.",
+    "revokedNotice": "Revoked {count, plural, one {# authorization} other {# authorizations}}.",
+    "filter": "Filter by authorization type",
+    "kinds": {
+      "tool": "Tool access",
+      "connection": "Connections",
+      "device": "Devices",
+      "memory": "Memories",
+      "automation": "Automations"
+    },
+    "authorizations": "Authorization records",
+    "policyNote": "These are your configured authorizations. Execution remains subject to platform policies, assistant policies and required approvals.",
+    "all": "Show all",
+    "refresh": "Refresh",
+    "loading": "Loading permissions…",
+    "empty": "No authorizations in this view.",
+    "name": "Authorization",
+    "scope": "Configured scope",
+    "location": "Execution location",
+    "validity": "Valid until",
+    "recentUse": "Last used",
+    "manage": "Manage",
+    "manageItem": "Manage {name}",
+    "persistent": "Until revoked",
+    "notRecorded": "Not recorded",
+    "openRun": "View run",
+    "scopes": {
+      "read": "Read",
+      "write": "Modify",
+      "send": "Send externally",
+      "node": "Subject to device grants",
+      "automation": "Subject to automation tools",
+      "connection": "Subject to connection grants"
+    },
+    "locations": {
+      "cloud": "Cloud",
+      "desktop": "Local device",
+      "per_tool": "Depends on the tool"
+    },
+    "pagination": "Permissions pagination",
+    "total": "{count, plural, one {# record} other {# records}}",
+    "previous": "Previous",
+    "next": "Next",
+    "page": "Page {page}",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "working": "Working…"
   }
 }

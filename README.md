@@ -30,6 +30,10 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
 | ![助理与人格](docs/assets/screenshots/web-assistant-persona.png) | ![候选与版本历史](docs/assets/screenshots/web-persona-history.png) |
 
+权限总览可查看自己的授权、执行位置和最近使用，并确认暂停 Agent 或撤销连接、设备。
+
+![用户权限总览](docs/assets/screenshots/web-permissions-center.png)
+
 ### 桌面端（Electron）
 
 | 登录                                                   | 对话                                                  |
@@ -284,7 +288,7 @@ yuanai/
 知识入库流水线、Webhook 触发等核心机制未实现；桌面端 `yuanai://` 未向系统注册；
 移动端原生 Google 登录未实现等）。**其中 Phase 7 的核心机制已于 2026-09-29 至 10-03
 陆续补齐**，见下文各次更新。Phase 8 正在功能分支实施，独立 `apps/admin` 已实现，
-用户控制中心与整阶段验收仍在进行中；详情见[交付状态总表 §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中)。
+用户权限中心已接通，预算、数据与设备中心及整阶段验收仍在进行中；详情见[交付状态总表 §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中)。
 Phase 9-17 仅有阶段文档（Phase 13 实时视频、
 Phase 14 终端 TUI、Phase 15 小程序端为 2026-09-17 新增；Phase 16 上下文工程、
 Phase 17 多 Agent 协作为 2026-10-07 新增）。

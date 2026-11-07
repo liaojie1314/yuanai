@@ -280,19 +280,28 @@ export interface MeUsage {
   toolCalls: number
 }
 
-/** 权限总览里的单项授权（工具/连接/设备/自动化）。 */
+/** 用户权限总览的授权分类。 */
+export type MePermissionKind = 'tool' | 'connection' | 'device' | 'memory' | 'automation'
+
+/** 权限总览里的单项授权配置，不包含凭据或资源正文。 */
 export interface MePermissionItem {
-  kind: 'tool' | 'connection' | 'device' | 'automation'
+  id: string
+  kind: MePermissionKind
   name: string
-  grantedAt?: string
-  lastUsedAt?: string
-  lastRunId?: string
+  scopes: string[]
+  executionLocation: 'cloud' | 'desktop' | 'per_tool'
+  grantedAt: string
+  expiresAt: string | null
+  lastUsedAt: string | null
+  lastRunId: string | null
   revocable: boolean
 }
 
 /** 权限总览聚合。 */
 export interface MePermissions {
   items: MePermissionItem[]
+  total: number
+  counts: Record<MePermissionKind, number>
   agentPaused: boolean
 }
 

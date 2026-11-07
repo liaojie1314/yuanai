@@ -1,4 +1,4 @@
-"""用户控制中心的诊断授权 API。
+"""用户控制中心的权限、紧急控制与诊断授权 API。
 
 默认路径是用户主动授权：本人为自己的单个 Run 限时放开诊断字段，
 诊断端点与 break-glass 窗口走同一消费出口，动作全部进审计。
@@ -9,15 +9,51 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from app.api.deps import DB, CurrentUser
-from app.services.governance import audit_service, break_glass_service
+from app.schemas.me_permissions import (
+    AgentPauseRequest,
+    AgentPauseResponse,
+    PermissionKind,
+    PermissionsResponse,
+    RevocationResponse,
+    RevokeKind,
+)
+from app.services.governance import audit_service, break_glass_service, me_permissions
 from app.services.governance.break_glass_service import BreakGlassError
 
 router = APIRouter(prefix="/me", tags=["me"])
+
+
+@router.get("/permissions", response_model=PermissionsResponse)
+async def get_permissions(
+    current_user: CurrentUser,
+    db: DB,
+    kind: PermissionKind | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> PermissionsResponse:
+    """列出本人的授权配置与最近使用摘要。"""
+    return await me_permissions.list_permissions(db, current_user, kind, limit, offset)
+
+
+@router.post("/agent-pause", response_model=AgentPauseResponse)
+async def update_agent_pause(
+    req: AgentPauseRequest, current_user: CurrentUser, db: DB
+) -> AgentPauseResponse:
+    """暂停或恢复当前用户的 Agent 执行。"""
+    return await me_permissions.set_agent_paused(db, current_user, req.paused)
+
+
+@router.post("/revoke-all/{kind}", response_model=RevocationResponse)
+async def revoke_authorizations(
+    kind: RevokeKind, current_user: CurrentUser, db: DB
+) -> RevocationResponse:
+    """批量撤销当前用户的连接或设备。"""
+    return await me_permissions.revoke_all(db, current_user, kind)
 
 
 class DiagnosticsGrantRequest(BaseModel):

@@ -4,6 +4,7 @@ import type {
   DataJob,
   DataRetention,
   DiagnosticsGrant,
+  MePermissionKind,
   MePermissions,
   MeUsage,
   UserBudget,
@@ -28,8 +29,14 @@ export async function revokeMyDiagnostics(id: string): Promise<DiagnosticsGrant>
 }
 
 /** 权限总览（工具/连接/设备/自动化 + 最近使用）。 */
-export async function getMyPermissions(): Promise<MePermissions> {
-  const { data } = await apiClient.get<MePermissions>('/me/permissions')
+export async function getMyPermissions(
+  kind?: MePermissionKind,
+  limit = 20,
+  offset = 0
+): Promise<MePermissions> {
+  const { data } = await apiClient.get<MePermissions>('/me/permissions', {
+    params: { kind, limit, offset },
+  })
   return data
 }
 
@@ -45,8 +52,9 @@ export async function setAgentPaused(paused: boolean): Promise<void> {
  * 批量撤销连接或设备
  * @param kind connections | devices
  */
-export async function revokeAll(kind: 'connections' | 'devices'): Promise<void> {
-  await apiClient.post(`/me/revoke-all/${kind}`)
+export async function revokeAll(kind: 'connections' | 'devices'): Promise<{ revoked: number }> {
+  const { data } = await apiClient.post<{ revoked: number }>(`/me/revoke-all/${kind}`)
+  return data
 }
 
 /**
