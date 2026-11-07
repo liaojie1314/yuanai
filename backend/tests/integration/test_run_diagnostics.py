@@ -28,6 +28,7 @@ from app.models.break_glass import BreakGlassRequest, BreakGlassStatus
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
 from app.models.user import User
 from app.services.governance import audit_service, mfa_service
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 class _FakeRedis:
@@ -451,7 +452,7 @@ async def test_retry_executes_only_readonly_step_in_new_run(
     execution.tool_version = "1.0.0"
     execution.execution_location = "cloud"
     execution.risk_level = "read"
-    run.model = run.requested_model = "deepseek-v4-flash"
+    run.model = run.requested_model = "runtime-test-model"
     execution.arguments_hash = payload_hash(arguments)
     execution.arguments_encrypted = encrypt_execution_arguments(execution.id, arguments)
     await db.commit()

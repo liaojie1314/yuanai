@@ -857,6 +857,12 @@ class AgentCoordinator:
                 desktop_dispatch: ToolExecution | None = None
                 output: dict[str, object] | list[object] = {}
                 if execution is not None and db is not None:
+                    # 执行记录绑定实际工具步骤，诊断重试才能核验同一动作。
+                    await db.flush()
+                    execution.step_id = run.steps[-1].id
+                    execution.idempotency_key = (
+                        execution.idempotency_key or f"agent-step:{execution.step_id}"
+                    )
                     if execution_location == "desktop":
                         # 桌面执行保持 queued，由网关投递给节点；本地不得代为执行。
                         desktop_dispatch = execution
