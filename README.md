@@ -34,6 +34,10 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 
 ![用户权限总览](docs/assets/screenshots/web-permissions-center.png)
 
+默认助理设置保存到后端，刷新后保持选择；Agent 模式的显示偏好仅影响当前浏览器。
+
+![默认助理设置](docs/assets/screenshots/web-agent-settings.png)
+
 ### 桌面端（Electron）
 
 | 登录                                                   | 对话                                                  |

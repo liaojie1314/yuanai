@@ -55,7 +55,7 @@
 .agent-settings-panel {
   display: grid;
   gap: 14px;
-  border: 1px solid rgba(59, 130, 246, 0.13);
+  border: 1px solid color-mix(in srgb, var(--fg2) 20%, transparent);
   border-radius: var(--r);
   padding: 22px;
   background: var(--surface);
@@ -63,6 +63,33 @@
 .agent-settings-panel label {
   font-size: 13px;
   font-weight: 600;
+}
+.agent-settings-feedback {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg);
+}
+.agent-settings-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--fg2);
+}
+.agent-settings-feedback[role='alert'] {
+  color: color-mix(in srgb, var(--error) 50%, var(--fg));
+}
+.agent-settings-panel :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+.agent-settings-save {
+  background: var(--elevated);
+  color: var(--fg);
+  border: 1px solid var(--brand);
+}
+.agent-settings-save:hover:not(:disabled) {
+  background: var(--brand-light);
 }
 .agent-settings-panel select {
   min-height: 38px;

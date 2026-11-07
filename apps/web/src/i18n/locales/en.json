@@ -748,6 +748,18 @@
     "citationLocation": "Version {version} · {section}",
     "body": "Body"
   },
+  "agentSettings": {
+    "preferences": "Preferences",
+    "title": "Agent settings",
+    "description": "Choose your default assistant and whether Agent mode appears in chat on this device.",
+    "defaultAssistant": "Default assistant",
+    "showAgent": "Show Agent mode in chat",
+    "save": "Save settings",
+    "saving": "Saving…",
+    "saved": "Settings saved.",
+    "isDefault": "This is your default assistant",
+    "empty": "Create an assistant before choosing a default."
+  },
   "automations": {
     "agent": "Agent",
     "title": "Automations",

@@ -31,7 +31,7 @@ from app.schemas.agent import (
     AssistantResponse,
     AssistantUpdateRequest,
 )
-from app.services import rate_limit
+from app.services import assistant_service, rate_limit
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.approval_service import (
     ApprovalAlreadyDecidedError,
@@ -83,11 +83,8 @@ async def _run(
 async def create_assistant(
     req: AssistantCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> Assistant:
-    assistant = Assistant(user_id=current_user.id, tenant_id=ctx[0], **req.model_dump())
-    db.add(assistant)
-    await db.commit()
-    await db.refresh(assistant)
-    return assistant
+    """创建当前用户的助理，默认标记由服务统一维护。"""
+    return await assistant_service.create_assistant(req, current_user, db)
 
 
 @router.get("/assistants", response_model=list[AssistantResponse])
@@ -116,11 +113,10 @@ async def get_assistant(assistant_id: uuid.UUID, current_user: CurrentUser, db: 
 async def update_assistant(
     assistant_id: uuid.UUID, req: AssistantUpdateRequest, current_user: CurrentUser, db: DB
 ) -> Assistant:
-    assistant = await _assistant(assistant_id, current_user.id, db)
-    for key, value in req.model_dump(exclude_unset=True).items():
-        setattr(assistant, key, value)
-    await db.commit()
-    await db.refresh(assistant)
+    """更新本人助理，并原子切换默认标记。"""
+    assistant = await assistant_service.update_assistant(assistant_id, req, current_user, db)
+    if assistant is None:
+        raise HTTPException(status_code=404, detail="ASSISTANT_NOT_FOUND")
     return assistant
 
 

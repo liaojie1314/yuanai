@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { loginRealUser } from './real-auth'
 
 const email = process.env['PERMISSIONS_E2E_EMAIL']
 const password = process.env['PERMISSIONS_E2E_PASSWORD']
@@ -39,23 +40,8 @@ test('真实权限中心支持登录返回、暂停恢复、撤销和窄屏主�
   })
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: baseURL }])
   await page.addInitScript(() => localStorage.setItem('theme', 'dark'))
-  await page.goto('/agent/permissions')
-  await expect(page).toHaveURL(/\/login\?from=/)
-  await page.locator('input[type="email"]').fill(email)
-  await page.locator('input[type="password"]').fill(password)
-  const loginResponse = page.waitForResponse(
-    (response) => response.url().endsWith('/auth/login') && response.request().method() === 'POST'
-  )
-  await page.locator('button[type="submit"]').click()
-  const login: unknown = await (await loginResponse).json()
-  if (
-    !login ||
-    typeof login !== 'object' ||
-    !('access_token' in login) ||
-    typeof login.access_token !== 'string'
-  )
-    throw new Error('合成账户未获得正常登录凭据')
-  const headers = { Authorization: `Bearer ${login.access_token}` }
+  const token = await loginRealUser(page, email, password, '/agent/permissions')
+  const headers = { Authorization: `Bearer ${token}` }
   await expect(page).toHaveURL(/\/agent\/permissions$/)
   await expect(page.getByRole('heading', { name: 'Permissions overview' })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')

@@ -497,3 +497,19 @@ pnpm --filter @yuanai/web test:e2e permissions-real --project=chromium
 
 该用例创建并清理自己的合成连接，核对暂停恢复、撤销反馈、英文文档语言以及窄屏表格。
 未提供专用账户时明确跳过；登录过程关闭录像和 trace，截图只在权限页生成。
+
+## 默认助理设置
+
+Web `/settings/agent` 读取后端默认助理。保存会更新服务端的默认标记并刷新助理列表，
+同时保存当前浏览器是否显示 Agent 模式的偏好；不会覆盖助理的模型、人格等其他设置。
+保存失败时显示错误，本机偏好保持原值。界面支持中英文与明暗主题。
+
+使用本地隔离库中的合成账户设置 `AGENT_SETTINGS_E2E_EMAIL`、
+`AGENT_SETTINGS_E2E_PASSWORD` 及已有浏览器的 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`，运行：
+
+```bash
+pnpm --filter @yuanai/web test:e2e agent-settings-real --project=chromium
+```
+
+用例创建第二个助理，验证保存和刷新后回读，并在结束时恢复原默认项、删除合成助理。
+登录过程不录像或记录 trace，不调用模型。

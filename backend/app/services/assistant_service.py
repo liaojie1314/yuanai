@@ -4,16 +4,79 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.assistant import Assistant
 from app.models.conversation import Conversation
+from app.models.user import User
+from app.schemas.agent import AssistantCreateRequest, AssistantUpdateRequest
 
 DEFAULT_ASSISTANT_NAME = "我的助理"
 # 必须是 ai_service.PROVIDER_CONFIG 的键，否则这个助理一开口就路由不到供应商。
 DEFAULT_ASSISTANT_MODEL = "deepseek-v4-flash"
+
+
+async def _lock_owner(user_id: uuid.UUID, db: AsyncSession) -> None:
+    """以用户行串行化懒建、创建和切换，避免两个默认写入互相竞争。"""
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+
+
+async def _clear_default(user: User, db: AsyncSession) -> None:
+    """先完成旧默认的更新，再让唯一索引接受新的默认。"""
+    await db.execute(
+        update(Assistant)
+        .where(
+            Assistant.user_id == user.id,
+            Assistant.tenant_id == user.tenant_id,
+            Assistant.is_default.is_(True),
+        )
+        .values(is_default=False)
+    )
+
+
+async def create_assistant(
+    request: AssistantCreateRequest, user: User, db: AsyncSession
+) -> Assistant:
+    """创建自有助理；显式设为默认时在同一事务里替换原默认。"""
+    await _lock_owner(user.id, db)
+    if request.is_default:
+        await _clear_default(user, db)
+    assistant = Assistant(user_id=user.id, tenant_id=user.tenant_id, **request.model_dump())
+    db.add(assistant)
+    await db.commit()
+    await db.refresh(assistant)
+    return assistant
+
+
+async def update_assistant(
+    assistant_id: uuid.UUID,
+    request: AssistantUpdateRequest,
+    user: User,
+    db: AsyncSession,
+) -> Assistant | None:
+    """仅更新本人同租户助理，默认替换保持原子性且不重置未提供字段。"""
+    await _lock_owner(user.id, db)
+    assistant = await db.scalar(
+        select(Assistant)
+        .where(
+            Assistant.id == assistant_id,
+            Assistant.user_id == user.id,
+            Assistant.tenant_id == user.tenant_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if assistant is None:
+        return None
+    changes = request.model_dump(exclude_unset=True)
+    if changes.get("is_default") is True:
+        await _clear_default(user, db)
+    for key, value in changes.items():
+        setattr(assistant, key, value)
+    await db.commit()
+    await db.refresh(assistant)
+    return assistant
 
 
 async def ensure_default_assistant(
@@ -23,10 +86,11 @@ async def ensure_default_assistant(
 
     懒建而不是挂注册钩子：注册、OAuth、Google 原生、扫码登录是四条建用户的路，
     挂钩子要挂四处，还得为存量用户另写回填迁移。
-    并发由 ``uq_assistants_user_default`` 唯一索引兜住，撞了就回滚重查。
+    用户行锁串行化创建和切换，``uq_assistants_user_default`` 唯一索引作为兜底。
     ``tenant_id`` 由调用方从当前用户或会话行显式带上。
     """
 
+    await _lock_owner(user_id, db)
     existing = await _pick(user_id=user_id, db=db)
     if existing is not None:
         return existing

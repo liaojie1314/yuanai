@@ -748,6 +748,18 @@
     "citationLocation": "版本 {version} · {section}",
     "body": "正文"
   },
+  "agentSettings": {
+    "preferences": "偏好设置",
+    "title": "Agent 设置",
+    "description": "选择默认助理，并设置是否在本机聊天中显示 Agent 模式。",
+    "defaultAssistant": "默认助理",
+    "showAgent": "允许在聊天中显示 Agent 模式",
+    "save": "保存设置",
+    "saving": "正在保存…",
+    "saved": "设置已保存。",
+    "isDefault": "当前助理为默认",
+    "empty": "请先创建助理，再设置默认助理。"
+  },
   "automations": {
     "agent": "Agent",
     "title": "自动化",
