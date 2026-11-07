@@ -42,6 +42,7 @@ from app.services.tools.search import (
 # 届时已无 running event loop，get_running_loop() 抛异常被 except 静默忽略。
 # ---------------------------------------------------------------------------
 _AI_CLIENTS: dict[str, AsyncOpenAI] = {}
+CONVERSATION_TITLE_MODEL = "agnes-2.5-flash"
 ASSEMBLYAI_API_BASE_URL = "https://api.assemblyai.com"
 ASSEMBLYAI_SPEECH_MODEL = "universal-3-5-pro"
 AGNES_VIDEO_API_BASE_URL = "https://apihub.agnes-ai.com/v1"
@@ -1435,7 +1436,7 @@ async def generate_conversation_title(question: str) -> str | None:
     if not settings.agnes_api_key or not question.strip():
         return None
 
-    config = PROVIDER_CONFIG["agnes-2.5-flash"]
+    config = PROVIDER_CONFIG[CONVERSATION_TITLE_MODEL]
     client = _get_client(config["provider"], config["base_url"])
     messages = cast(
         list[ChatCompletionMessageParam],
@@ -1445,7 +1446,7 @@ async def generate_conversation_title(question: str) -> str | None:
         async with asyncio.timeout(TITLE_GENERATION_TIMEOUT_SECONDS):
             for token_budget in TITLE_GENERATION_TOKEN_BUDGETS:
                 completion = await client.chat.completions.create(
-                    model="agnes-2.5-flash",
+                    model=CONVERSATION_TITLE_MODEL,
                     messages=messages,
                     temperature=0,
                     max_tokens=token_budget,

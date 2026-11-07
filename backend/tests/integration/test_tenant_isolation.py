@@ -20,6 +20,7 @@ from app.models.message import Message, MessageRole
 from app.models.user import User
 from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.storage_service import storage
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 # 创建链路必须把当前用户的租户写进行：任一创建点漏填都会撞 NOT NULL 或断言失败
 TENANT_TABLES = (
@@ -87,7 +88,11 @@ class TestTenantIdFilledOnCreate:
 
         run_response = await client.post(
             "/api/v1/agent/runs",
-            json={"assistant_id": assistant_id, "goal": "整理季度要点"},
+            json={
+                "assistant_id": assistant_id,
+                "goal": "整理季度要点",
+                "model": "runtime-test-model",
+            },
             headers=_headers_for(test_user),
         )
         assert run_response.status_code == status.HTTP_202_ACCEPTED, run_response.text

@@ -31,7 +31,7 @@ from app.schemas.chat import (
 from app.schemas.media_generation import MediaGenerationTaskResponse
 from app.services.ai_service import ModelVisionUnsupportedError, stream_chat
 from app.services.assistant_service import ensure_default_assistant, owned_assistant
-from app.services.chat_service import stream_chat_response
+from app.services.chat_service import resolve_chat_model, stream_chat_response
 from app.services.conversation_title_service import (
     ConversationTitleResult,
     generate_and_store_title,
@@ -230,7 +230,7 @@ async def stream_chat_endpoint(
 
 @router.post("/stream/temporary")
 async def stream_temporary_chat(
-    req: TemporaryChatRequest, current_user: CurrentUser
+    req: TemporaryChatRequest, current_user: CurrentUser, db: DB
 ) -> StreamingResponse:
     """临时对话流式接口。
 
@@ -241,6 +241,7 @@ async def stream_temporary_chat(
       `thinking_delta`/`message_end`），前端 `useStream` 无需分叉
     - 会话结束即遗忘，不出现在会话列表和用户统计中
     """
+    model = await resolve_chat_model(req.model, user_id=current_user.id, db=db)
     # 转换为 OpenAI 消息格式；限长防滥用（前端也会做，但服务端兜底）
     openai_messages: list[dict[str, object]] = [
         {"role": m.role, "content": m.content} for m in req.messages[-50:]
@@ -248,7 +249,7 @@ async def stream_temporary_chat(
     return StreamingResponse(
         _generate_temp_sse(
             openai_messages,
-            req.model,
+            model,
             enable_thinking=req.enable_thinking,
             enable_web_search=req.enable_web_search,
             user_id=current_user.id,
