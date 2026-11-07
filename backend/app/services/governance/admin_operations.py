@@ -6,10 +6,11 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.agent_run import AgentRun, AgentRunStatus
+from app.core.config import settings
+from app.models.agent_run import AgentModelCall, AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest
 from app.models.automation import Automation, AutomationRun
-from app.models.tool_runtime import ExecutionNode
+from app.models.tool_runtime import ExecutionNode, ToolExecution, ToolExecutionStatus
 from app.models.user import User
 from app.schemas.admin_operations import (
     ApprovalListResponse,
@@ -17,6 +18,7 @@ from app.schemas.admin_operations import (
     AutomationListResponse,
     AutomationRow,
     NodeItem,
+    NodeJob,
     NodeListResponse,
 )
 from app.services.governance import audit_service
@@ -79,6 +81,13 @@ async def list_automations(
                         else_=0,
                     )
                 ),
+                func.max(AutomationRun.created_at),
+                select(func.sum(AgentModelCall.cost_cny))
+                .where(
+                    AgentModelCall.automation_id == Automation.id, AgentModelCall.settled.is_(True)
+                )
+                .correlate(Automation)
+                .scalar_subquery(),
             )
             .outerjoin(AutomationRun, AutomationRun.automation_id == Automation.id)
             .outerjoin(AgentRun, AutomationRun.agent_run_id == AgentRun.id)
@@ -97,8 +106,10 @@ async def list_automations(
                 status=a.status.value,
                 runs=int(runs or 0),
                 succeeded=int(ok or 0),
+                last_triggered_at=last_trigger.isoformat() if last_trigger else None,
+                cost_cny=float(cost or 0),
             )
-            for a, runs, ok in rows
+            for a, runs, ok, last_trigger, cost in rows
         ]
     )
 
@@ -118,6 +129,34 @@ async def list_nodes(db: AsyncSession, limit: int = 100, offset: int = 0) -> Nod
         .scalars()
         .all()
     )
+    # 每个节点最多返回五条当前任务，同时返回总数，避免无界响应。
+    ranked = (
+        select(
+            ToolExecution.node_id,
+            ToolExecution.id,
+            ToolExecution.tool_name,
+            ToolExecution.status,
+            func.row_number()
+            .over(partition_by=ToolExecution.node_id, order_by=ToolExecution.created_at.desc())
+            .label("position"),
+            func.count().over(partition_by=ToolExecution.node_id).label("total"),
+        )
+        .join(ExecutionNode, ExecutionNode.id == ToolExecution.node_id)
+        .where(
+            ToolExecution.node_id.in_([node.id for node in rows]),
+            ToolExecution.user_id == ExecutionNode.user_id,
+            ToolExecution.tenant_id == ExecutionNode.tenant_id,
+            ToolExecution.status.in_([ToolExecutionStatus.running, ToolExecutionStatus.waiting]),
+        )
+        .subquery()
+    )
+    jobs: dict[uuid.UUID, list[NodeJob]] = {}
+    counts: dict[uuid.UUID, int] = {}
+    for job in (await db.execute(select(ranked).where(ranked.c.position <= 5))).all():
+        jobs.setdefault(job.node_id, []).append(
+            NodeJob(id=job.id, tool_name=job.tool_name, status=str(job.status))
+        )
+        counts[job.node_id] = int(job.total)
     return NodeListResponse(
         nodes=[
             NodeItem(
@@ -125,6 +164,12 @@ async def list_nodes(db: AsyncSession, limit: int = 100, offset: int = 0) -> Nod
                 name=n.name,
                 status=n.status.value,
                 last_seen_at=n.last_seen_at.isoformat() if n.last_seen_at else None,
+                platform=n.platform,
+                app_version=n.app_version,
+                protocol_version=_recorded_protocol(n),
+                required_protocol_version=settings.execution_node_protocol_version,
+                active_job_count=counts.get(n.id, 0),
+                current_jobs=jobs.get(n.id, []),
             )
             for n in rows
         ]
@@ -148,3 +193,9 @@ async def revoke_node(node_id: uuid.UUID, db: AsyncSession, actor: User) -> None
         outcome="success",
     )
     await db.commit()
+
+
+def _recorded_protocol(node: ExecutionNode) -> str | None:
+    """历史节点未持久记录协商版本时保持未知，不推断当前服务版本。"""
+    version = (node.policy or {}).get("negotiated_protocol_version")
+    return version if isinstance(version, str) else None

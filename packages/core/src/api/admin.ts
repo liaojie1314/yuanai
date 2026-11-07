@@ -50,6 +50,8 @@ interface AdminAutomationsPage {
     status: string
     runs: number
     succeeded: number
+    lastTriggeredAt: string | null
+    costCny: number
   }>
 }
 
@@ -98,8 +100,22 @@ export async function listTenants(limit = 100, offset = 0): Promise<{ tenants: T
  * 查询审计链
  * @param action 动作前缀过滤
  */
-export async function listAuditEvents(action = '', limit = 100, offset = 0): Promise<AuditLogPage> {
-  const { data } = await apiClient.get('/admin/audit-log', { params: { action, limit, offset } })
+export async function listAuditEvents(
+  action = '',
+  limit = 100,
+  offset = 0,
+  filters: { actorUserId?: string; since?: string; until?: string } = {}
+): Promise<AuditLogPage> {
+  const { data } = await apiClient.get('/admin/audit-log', {
+    params: {
+      action,
+      limit,
+      offset,
+      actor_user_id: filters.actorUserId,
+      since: filters.since,
+      until: filters.until,
+    },
+  })
   return data
 }
 
@@ -380,5 +396,18 @@ export async function listAdminPolicies(
 /** 追加经过作用域与规则校验的新策略版本。 */
 export async function publishAdminPolicy(input: AdminPolicyInput): Promise<AdminPolicyVersion> {
   const { data } = await apiClient.post<AdminPolicyVersion>('/admin/policies', input)
+  return data
+}
+
+/** 请求人查询自己的紧急工单，批准人查询完整审批队列。 */
+export async function listBreakGlass(
+  status = '',
+  limit = 20,
+  offset = 0
+): Promise<{ requests: BreakGlassRequest[]; total: number }> {
+  const { data } = await apiClient.get<{ requests: BreakGlassRequest[]; total: number }>(
+    '/admin/break-glass',
+    { params: { status: status || undefined, limit, offset } }
+  )
   return data
 }

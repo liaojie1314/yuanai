@@ -36,10 +36,20 @@ class AutomationRow(AdminModel):
     status: str
     runs: int
     succeeded: int
+    last_triggered_at: str | None
+    cost_cny: float
 
 
 class AutomationListResponse(AdminModel):
     automations: list[AutomationRow]
+
+
+class NodeJob(AdminModel):
+    """节点当前任务仅展示工具名与状态。"""
+
+    id: uuid.UUID
+    tool_name: str
+    status: str
 
 
 class NodeItem(AdminModel):
@@ -47,6 +57,12 @@ class NodeItem(AdminModel):
     name: str | None
     status: str
     last_seen_at: str | None
+    platform: str
+    app_version: str
+    protocol_version: str | None
+    required_protocol_version: str
+    active_job_count: int
+    current_jobs: list[NodeJob]
 
 
 class NodeListResponse(AdminModel):

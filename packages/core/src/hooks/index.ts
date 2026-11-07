@@ -110,3 +110,4 @@ export {
   useUpdateAutomation,
 } from './useAutomations'
 export * from './useGovernance.js'
+export * from './useAdminQueries'

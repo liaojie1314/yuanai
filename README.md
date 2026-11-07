@@ -6,8 +6,9 @@
 
 ## 界面预览
 
-以下截图全部由本机真实运行的全栈模式实截（真实 FastAPI 后端 + PostgreSQL + 真实模型接口），
-不是设计稿。链路为：登录 → 新建会话（选助理）→ 流式对话 → 记忆中心 → 工具控制台 → 技能中心 → 助理与人格，
+以下截图由本机真实运行的全栈模式实截（FastAPI 后端 + PostgreSQL），不是设计稿。
+聊天截图使用真实模型接口；后台统计使用隔离数据库中的合成运行与费用记录，不代表真实模型账单。
+聊天链路为：登录 → 新建会话（选助理）→ 流式对话 → 记忆中心 → 工具控制台 → 技能中心 → 助理与人格，
 Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 Android 模拟器上实截，
 图中数据皆为演示用的合成内容。
 
@@ -38,6 +39,12 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 | 头部切换助理（与模型选择器并排）                                        |
 | ----------------------------------------------------------------------- |
 | ![桌面端切换助理](docs/assets/screenshots/desktop-assistant-switch.png) |
+
+### 独立管理后台
+
+管理员登录并完成两步验证后，可查看运行结果、失败热点和费用分布，支持明暗主题与中英文。
+
+![后台运行总览](docs/assets/screenshots/admin-overview.png)
 
 ### 移动端（Android 模拟器）
 
@@ -212,6 +219,8 @@ docker compose up -d searxng
 | `pnpm check:runtime`                        | 验证锁定的 Node.js 与 pnpm 版本    |
 | `pnpm dev:mock`                             | 纯前端 Mock 模式（无需后端）       |
 | `pnpm dev:real`                             | 一键全栈启动（真实 AI 接口）       |
+| `pnpm dev:admin`                            | 启动独立管理后台（端口 3004）      |
+| `pnpm build:admin`                          | 单独构建管理后台                   |
 | `pnpm dev:desktop`                          | 启动 Electron 开发窗口             |
 | `pnpm dev:mobile`                           | 启动 Expo 真机/模拟器开发服务      |
 | `pnpm setup:search`                         | 生成本地 SearXNG 必需的随机密钥    |
@@ -225,24 +234,25 @@ docker compose up -d searxng
 
 ## 文档
 
-| 文档                                                                      | 说明                                     |
-| ------------------------------------------------------------------------- | ---------------------------------------- |
-| [**文档索引**](docs/README.md)                                            | **文档总入口**，全部文档从这里找         |
-| [**交付状态总表**](docs/master-plan.md)                                   | **单一真源**：做到哪了、还差什么         |
-| [开发运行指南](docs/dev-guide.md)                                         | Mock / 全栈模式详细启动步骤              |
-| [AI 大模型接入指南](docs/ai-providers.md)                                 | API Key 配置与新增模型                   |
-| [媒体生成与音乐配置](docs/media-generation.md)                            | 图片、视频、音乐任务与本机 MusicGen 配置 |
-| [架构设计](docs/architecture.md)                                          | 系统架构与数据流                         |
-| [API 设计](docs/api-design.md)                                            | 后端接口规范                             |
-| [UI 规范](docs/ui-spec.md)                                                | 设计系统与组件规范                       |
-| [Phase 4 — 桌面端](docs/phases/phase-4-desktop.md)                        | 桌面端实施状态与验收边界                 |
-| [Phase 5 — Agent Runtime](docs/phases/phase-5-agent-runtime.md)           | Agent 运行时与验收证据                   |
-| [Phase 6 — 工具与执行](docs/phases/phase-6-tools-execution.md)            | 六个 Wave 与进入 Phase 7 的门槛          |
-| [Phase 7 — 记忆与自动化](docs/phases/phase-7-memory-skills-automation.md) | 后续阶段入口条件                         |
-| [桌面端说明](apps/desktop/README.md)                                      | Electron 启动、测试与打包                |
-| [发版与 CI/CD](docs/release.md)                                           | release-it、Secrets 与 Actions           |
-| [跨端排障记录](docs/troubleshooting.md)                                   | 已解决问题和真机调试方法                 |
-| [部署指南](docs/deployment.md)                                            | 服务器选型、配置推荐、域名与 HTTPS       |
+| 文档                                                                          | 说明                                     |
+| ----------------------------------------------------------------------------- | ---------------------------------------- |
+| [**文档索引**](docs/README.md)                                                | **文档总入口**，全部文档从这里找         |
+| [**交付状态总表**](docs/master-plan.md)                                       | **单一真源**：做到哪了、还差什么         |
+| [开发运行指南](docs/dev-guide.md)                                             | Mock / 全栈模式详细启动步骤              |
+| [AI 大模型接入指南](docs/ai-providers.md)                                     | API Key 配置与新增模型                   |
+| [媒体生成与音乐配置](docs/media-generation.md)                                | 图片、视频、音乐任务与本机 MusicGen 配置 |
+| [架构设计](docs/architecture.md)                                              | 系统架构与数据流                         |
+| [API 设计](docs/api-design.md)                                                | 后端接口规范                             |
+| [UI 规范](docs/ui-spec.md)                                                    | 设计系统与组件规范                       |
+| [Phase 4 — 桌面端](docs/phases/phase-4-desktop.md)                            | 桌面端实施状态与验收边界                 |
+| [Phase 5 — Agent Runtime](docs/phases/phase-5-agent-runtime.md)               | Agent 运行时与验收证据                   |
+| [Phase 6 — 工具与执行](docs/phases/phase-6-tools-execution.md)                | 六个 Wave 与进入 Phase 7 的门槛          |
+| [Phase 7 — 记忆与自动化](docs/phases/phase-7-memory-skills-automation.md)     | 后续阶段入口条件                         |
+| [Phase 8 — 治理与后台](docs/phases/phase-8-governance-admin-observability.md) | 用户控制中心、独立后台与可观测性         |
+| [桌面端说明](apps/desktop/README.md)                                          | Electron 启动、测试与打包                |
+| [发版与 CI/CD](docs/release.md)                                               | release-it、Secrets 与 Actions           |
+| [跨端排障记录](docs/troubleshooting.md)                                       | 已解决问题和真机调试方法                 |
+| [部署指南](docs/deployment.md)                                                | 服务器选型、配置推荐、域名与 HTTPS       |
 
 ## 目录结构
 
@@ -250,6 +260,7 @@ docker compose up -d searxng
 yuanai/
 ├── apps/
 │   ├── web/        # Next.js 15 Web 端
+│   ├── admin/      # 独立运营管理后台
 │   ├── mobile/     # Expo React Native 移动端
 │   └── desktop/    # Electron 桌面端
 ├── packages/
@@ -272,7 +283,9 @@ yuanai/
 **每个阶段都有此前未登记的缺口**（Phase 7 只落地了控制面，记忆抽取、pgvector 混合检索、
 知识入库流水线、Webhook 触发等核心机制未实现；桌面端 `yuanai://` 未向系统注册；
 移动端原生 Google 登录未实现等）。**其中 Phase 7 的核心机制已于 2026-09-29 至 10-03
-陆续补齐**，见下文各次更新。Phase 8-17 仅有阶段文档（Phase 13 实时视频、
+陆续补齐**，见下文各次更新。Phase 8 正在功能分支实施，独立 `apps/admin` 已实现，
+用户控制中心与整阶段验收仍在进行中；详情见[交付状态总表 §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中)。
+Phase 9-17 仅有阶段文档（Phase 13 实时视频、
 Phase 14 终端 TUI、Phase 15 小程序端为 2026-09-17 新增；Phase 16 上下文工程、
 Phase 17 多 Agent 协作为 2026-10-07 新增）。
 

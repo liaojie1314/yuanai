@@ -65,7 +65,11 @@
     "test:coverage": "turbo run test:coverage",
     "test:scripts": "node --test scripts/*.test.mjs",
     "sbom:generate": "node scripts/generate-sbom.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "predev:admin": "pnpm check:runtime",
+    "prebuild:admin": "pnpm check:runtime",
+    "dev:admin": "pnpm --filter @yuanai/admin dev",
+    "build:admin": "pnpm --filter @yuanai/admin build"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.0.0",

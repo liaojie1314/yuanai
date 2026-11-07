@@ -19,6 +19,7 @@ from app.services.governance.rbac_service import has_permission
 from app.services.governance.tenant_service import ensure_personal_tenant
 
 EXPECTED = {
+    ("GET", "/break-glass"): "admin.break_glass:request",
     ("GET", "/policies"): "admin.policies:read",
     ("POST", "/policies"): "admin.policies:write",
     ("GET", "/session"): "admin.runs:read",

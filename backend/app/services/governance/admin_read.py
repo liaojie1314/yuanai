@@ -1,6 +1,7 @@
 """运营列表和用户管理；响应对象在服务层去除敏感字段。"""
 
 import uuid
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
@@ -148,11 +149,27 @@ async def list_tenants(db: AsyncSession, limit: int = 100, offset: int = 0) -> T
 
 
 async def list_audit(
-    db: AsyncSession, action: str = "", limit: int = 100, offset: int = 0
+    db: AsyncSession,
+    action: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    actor_user_id: uuid.UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> AuditListResponse:
     """审计链查询；顺带返回全链校验结果（防篡改巡检）。"""
 
     stmt = select(AuditEvent)
+    if since and until and since > until:
+        raise HTTPException(
+            422, {"code": "TIME_RANGE_INVALID", "message": "开始时间不能晚于结束时间"}
+        )
+    if actor_user_id is not None:
+        stmt = stmt.where(AuditEvent.actor_user_id == actor_user_id)
+    if since is not None:
+        stmt = stmt.where(AuditEvent.occurred_at >= since)
+    if until is not None:
+        stmt = stmt.where(AuditEvent.occurred_at <= until)
     if action:
         stmt = stmt.where(AuditEvent.action.ilike(f"{action}%"))
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()

@@ -162,9 +162,15 @@ export interface TenantItem {
 /** 执行节点行。 */
 export interface NodeItem {
   id: string
-  name?: string
+  name?: string | null
   status: string
-  lastSeenAt?: string
+  lastSeenAt?: string | null
+  platform: string
+  appVersion: string
+  protocolVersion: string | null
+  requiredProtocolVersion: string
+  activeJobCount: number
+  currentJobs: Array<{ id: string; toolName: string; status: string }>
 }
 
 /** break-glass 窗口；默认路径是用户主动授权（user-grant）。 */
@@ -172,6 +178,8 @@ export interface BreakGlassRequest {
   id: string
   targetUserId: string
   requestedBy: string
+  targetLabel?: string
+  requesterLabel?: string
   ticket: string
   reason: string
   fields: string[]

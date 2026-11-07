@@ -104,6 +104,7 @@ yuanai/
 │   │   ├── src/mocks/      # MSW handlers（开发/测试用）
 │   │   ├── middleware.ts    # 认证守卫（Auth Guard）
 │   │   └── tests/          # e2e/ + integration/ + mocks/
+│   ├── admin/               # 独立运营后台（Next.js 15，端口 3004）
 │   ├── mobile/             # Expo SDK 52+ React Native（Phase 3）
 │   └── desktop/            # Electron 33+（Phase 4）
 ├── packages/
@@ -283,6 +284,8 @@ E2E_REAL_BACKEND=1 pnpm --filter @yuanai/web test:e2e persona --project=chromium
 ```bash
 pnpm dev:mock          # 仅前端，无需后端
 pnpm dev:real          # 全栈（Docker + 迁移 + 后端 + Web）
+pnpm dev:admin         # 独立运营后台（需要已运行的真实后端）
+pnpm build:admin       # 单独构建运营后台
 pnpm dev:desktop       # Electron
 pnpm dev:mobile        # Expo
 pnpm clean             # 清理构建产物与工具缓存

@@ -1950,6 +1950,8 @@ class ToolRuntimeService:
         node.pairing_code_hash = None
         node.pairing_expires_at = None
         node.policy = {
+            # 仅记录已经过本服务校验的登记协议版本，供后台诊断使用。
+            "negotiated_protocol_version": protocol_version,
             "allowed_tools": sorted(
                 set(_string_list(node.policy.get("allowed_tools"))) & set(node.capabilities)
             ),

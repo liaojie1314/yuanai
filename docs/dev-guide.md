@@ -428,3 +428,51 @@ A: 编辑 `apps/web/src/mocks/handlers.ts` 中的 `MOCK_RESPONSES` 和初始 `co
 
 **Q: 后端端口冲突**  
 A: 编辑 `docker-compose.yml` 修改 `5433:5432` 中的宿主机端口，同步更新 `backend/.env` 中的 `DATABASE_URL`。
+
+## 独立运营后台
+
+运营后台位于 `apps/admin`，默认端口为 `3004`，后端继续使用 `/api/v1/admin`。
+先按上文启动真实后端，再运行：
+
+```bash
+pnpm dev:admin
+pnpm build:admin
+pnpm --filter @yuanai/admin start
+pnpm --filter @yuanai/admin typecheck
+pnpm --filter @yuanai/admin lint
+pnpm --filter @yuanai/admin test:unit
+pnpm --filter @yuanai/admin test:coverage
+```
+
+开发服务与生产构建共用构建目录；运行 `build:admin` 前先停止后台开发服务，构建完成后可用
+`pnpm --filter @yuanai/admin start` 在相同端口预览。后端服务可持续运行。
+
+后台有独立的密码登录、MFA 首次绑定与恢复码交付流程。账号必须具有后台权限；导航和
+直接访问页面都使用 `/admin/session` 返回的权限。用户 Web 与后台通过各自浏览器源正常登录，
+不通过 URL 传递令牌。后台语言和主题单独保存，复用共享 UI 的明暗主题 token。
+`NEXT_PUBLIC_API_URL` 可覆盖 API 地址；后端 CORS 须显式允许部署后的后台源。
+旧 Web `/admin/agent-runs` 会跳转至独立后台的 `/agent-runs`，服务端 `ADMIN_URL` 可指定
+后台站点源，默认指向本地端口 `3004`。
+
+15 个页面覆盖运行诊断、用户/租户、审批、工具/MCP、节点、模型、成本、自动化、队列/死信、
+安全事件、审计、开关及健康。策略版本和紧急诊断工单位于安全事件页；紧急访问的批准需要
+另一名具有批准权限的管理员和当前六位 TOTP。诊断参数只在服务端授予的截止时间前显示，
+到期与退出会清除敏感缓存。节点历史上未记录的登记协议版本显示未知，要求协议版本单独展示。
+成本来源是已结算模型调用账本的估算值；尚未结算的预留在总览单列。
+
+总览提供最近 24 小时或 7 天的运行结果环图与失败热点条形图；费用页按模型、用户、助理或
+自动化分组，并保留完整数值表格。条形图最多展示数值最高的 8 项，没有记录或零费用时显示
+空状态。图表直接使用聚合接口响应，不生成模拟趋势；明暗主题、中英文和跟随系统的主题选择
+可从右上角菜单切换，刷新后保留。
+
+真实浏览器验收使用已有 Chrome，不下载浏览器。先运行隔离真实后端与 `pnpm dev:admin`，
+在本地环境提供已绑定 MFA 的合成平台管理员凭据：`ADMIN_E2E_EMAIL`、
+`ADMIN_E2E_PASSWORD`、`ADMIN_E2E_TOTP_SECRET`，然后执行：
+
+```bash
+pnpm --filter @yuanai/admin test:e2e
+```
+
+可用 `ADMIN_BASE_URL` 覆盖后台测试地址，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`
+指定已有浏览器。未提供凭据时该真实测试明确跳过，不计为验收通过。不要把凭据、TOTP 密钥
+或恢复码提交到仓库。截图在成功登录后的总览页生成，登录过程不录制 trace。

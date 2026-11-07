@@ -183,6 +183,7 @@ async def test_node_token_renewal_requires_registered_private_key(
 
     node = await db.scalar(select(ExecutionNode).where(ExecutionNode.id == node_id))
     assert node is not None
+    assert node.policy["negotiated_protocol_version"] == settings.execution_node_protocol_version
     expired_token = create_node_token(node, expires_at=datetime.now(UTC) - timedelta(minutes=1))
 
     def renewal_body(token: str, signature: bytes) -> dict[str, str]:

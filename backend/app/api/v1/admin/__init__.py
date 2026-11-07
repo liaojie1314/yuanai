@@ -5,6 +5,7 @@
 
 from app.api.v1.admin import (
     audit,
+    break_glass_requests,
     costs,
     flags,
     models,
@@ -31,6 +32,7 @@ ALL_ROUTERS = (
     queues.dlq_router,
     safety.router,
     audit.router,
+    break_glass_requests.router,
     flags.router,
     nodes.router,
     system.router,

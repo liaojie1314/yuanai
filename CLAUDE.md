@@ -90,6 +90,7 @@ yuanai/
 │       └── phase-4-desktop.md
 ├── apps/
 │   ├── web/                     ← Next.js 15
+│   ├── admin/                   ← 独立运营后台（Next.js 15）
 │   ├── mobile/                  ← Expo (React Native)
 │   └── desktop/                 ← Electron
 ├── packages/
@@ -136,7 +137,8 @@ yuanai/
 移动端原生 Google 登录未实现、`yuanai://` 未向系统注册、Agent 指标与预算未接线、
 Phase 7 只落地了控制面而记忆抽取/pgvector/知识入库流水线/Webhook 触发等核心机制未实现，
 **这批 Phase 7 缺口已于 2026-09-29 至 10-03 陆续补齐**，见下文）；
-Phase 8-17 仅有阶段文档，尚未开工（Phase 13-15 为 2026-09-17 新增，
+Phase 8 正在功能分支实施，独立 `apps/admin` 已实现；用户控制中心与整阶段验收仍在进行中，
+以交付状态总表 §2.15 为准。Phase 9-17 仅有阶段文档，尚未开工（Phase 13-15 为 2026-09-17 新增，
 Phase 16-17 为 2026-10-07 新增）。
 
 2026-09-29 更新：Phase 7 缺口中**记忆抽取流水线与 pgvector 混合检索已实现**且端到端闭环
