@@ -102,7 +102,7 @@ yuanai/
 │   │   │   └── chat/       # 核心聊天组件（拆分自 ChatInterface）
 │   │   ├── src/i18n/       # 国际化（next-intl）
 │   │   ├── src/mocks/      # MSW handlers（开发/测试用）
-│   │   ├── middleware.ts    # 认证守卫（Auth Guard）
+│   │   ├── src/middleware.ts # 认证守卫（与 src/app 同级）
 │   │   └── tests/          # e2e/ + integration/ + mocks/
 │   ├── admin/               # 独立运营后台（Next.js 15，端口 3004）
 │   ├── mobile/             # Expo SDK 52+ React Native（Phase 3）
@@ -128,23 +128,23 @@ yuanai/
 
 ### 关键文件速查
 
-| 文件                                         | 职责                                    |
-| -------------------------------------------- | --------------------------------------- |
-| `apps/web/middleware.ts`                     | Next.js 认证守卫，拦截未登录请求        |
-| `apps/web/src/components/ChatInterface.tsx`  | 主聊天界面（组装 chat/\* 子组件）       |
-| `apps/web/src/components/chat/`              | MessageList / AIMessage / CodeBlock 等  |
-| `packages/core/src/api/client.ts`            | axios 实例，含 401 → refresh 拦截器     |
-| `packages/core/src/stores/auth.store.ts`     | 认证状态（用户信息、JWT token、记住我） |
-| `packages/core/src/stores/chat.store.ts`     | 会话列表、活跃会话、流式消息状态        |
-| `packages/core/src/stores/artifact.store.ts` | ArtifactPanel 开/关状态                 |
-| `packages/core/src/hooks/useStream.ts`       | SSE 流式响应解析 Hook                   |
-| `packages/core/src/hooks/useChatQueries.ts`  | TanStack Query hooks（会话/消息 CRUD）  |
-| `packages/types/src/index.ts`                | 所有共享 TypeScript 类型                |
-| `backend/app/services/ai_service.py`         | AI 调用统一入口（禁止绕过）             |
-| `backend/app/api/v1/auth.py`                 | 认证路由                                |
-| `backend/app/api/v1/chat.py`                 | 聊天路由（含 SSE 流）                   |
-| `backend/tests/conftest.py`                  | pytest fixtures（DB / client / user）   |
-| `scripts/_utils.mjs`                         | 跨平台脚本工具函数                      |
+| 文件                                         | 职责                                       |
+| -------------------------------------------- | ------------------------------------------ |
+| `apps/web/src/middleware.ts`                 | Next.js 认证守卫，拦截私有页面的未登录请求 |
+| `apps/web/src/components/ChatInterface.tsx`  | 主聊天界面（组装 chat/\* 子组件）          |
+| `apps/web/src/components/chat/`              | MessageList / AIMessage / CodeBlock 等     |
+| `packages/core/src/api/client.ts`            | axios 实例，含 401 → refresh 拦截器        |
+| `packages/core/src/stores/auth.store.ts`     | 认证状态（用户信息、JWT token、记住我）    |
+| `packages/core/src/stores/chat.store.ts`     | 会话列表、活跃会话、流式消息状态           |
+| `packages/core/src/stores/artifact.store.ts` | ArtifactPanel 开/关状态                    |
+| `packages/core/src/hooks/useStream.ts`       | SSE 流式响应解析 Hook                      |
+| `packages/core/src/hooks/useChatQueries.ts`  | TanStack Query hooks（会话/消息 CRUD）     |
+| `packages/types/src/index.ts`                | 所有共享 TypeScript 类型                   |
+| `backend/app/services/ai_service.py`         | AI 调用统一入口（禁止绕过）                |
+| `backend/app/api/v1/auth.py`                 | 认证路由                                   |
+| `backend/app/api/v1/chat.py`                 | 聊天路由（含 SSE 流）                      |
+| `backend/tests/conftest.py`                  | pytest fixtures（DB / client / user）      |
+| `scripts/_utils.mjs`                         | 跨平台脚本工具函数                         |
 
 ---
 
