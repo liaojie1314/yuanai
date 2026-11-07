@@ -11,7 +11,7 @@ test('parsePnpmLock 解析 packages: 段并剥除 peer/补丁后缀', () => {
     "lockfileVersion: '9.0'",
     '',
     'importers:',
-    "  .:",
+    '  .:',
     '    dependencies:',
     "      react@19.0.0(u7b)':", // importers 段不采集
     '',
@@ -77,7 +77,7 @@ test('buildSbom 产出排序后的 CycloneDX 1.5 文档', async () => {
   assert.equal(bom.metadata.component.version, '1.2.3')
   assert.deepEqual(
     bom.components.map((c) => c.name),
-    ['alpha', 'fastapi', 'zeta'],
+    ['alpha', 'fastapi', 'zeta']
   )
   assert.equal(bom.components[0]?.purl, 'pkg:npm/alpha@2.0.0')
   assert.equal(bom.components[1]?.properties[0]?.value, 'pypi')

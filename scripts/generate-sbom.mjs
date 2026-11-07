@@ -59,7 +59,7 @@ function parsePnpmLock(lockText) {
     let key = rawKey.replace(/^'|'$/g, '')
     if (key === '' || /^\s/.test(key)) continue
     // 剥除全部 (…) 后缀（peer 解析与补丁哈希），可能嵌套/重复
-    for (let prev = ''; prev !== key; ) {
+    for (let prev = ''; prev !== key;) {
       prev = key
       key = key.replace(/\([^()]*\)$/, '')
     }
@@ -132,7 +132,10 @@ function buildSbom(npm, python, outPath, appVersion) {
 
 function main() {
   const outFlag = process.argv.indexOf('--out')
-  const outPath = resolve(ROOT, outFlag > 0 && process.argv[outFlag + 1] ? process.argv[outFlag + 1] : 'sbom.cdx.json')
+  const outPath = resolve(
+    ROOT,
+    outFlag > 0 && process.argv[outFlag + 1] ? process.argv[outFlag + 1] : 'sbom.cdx.json'
+  )
 
   log('解析 pnpm-lock.yaml（完整依赖图，无网络请求）')
   const npm = parsePnpmLock(readFileSync(resolve(ROOT, 'pnpm-lock.yaml'), 'utf8'))
@@ -142,7 +145,8 @@ function main() {
   const python = parseUvLock(readFileSync(resolve(ROOT, 'backend/uv.lock'), 'utf8'))
   if (python.size === 0) err('uv.lock 未解析到任何 [package] 块')
 
-  const appVersion = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).version ?? '0.0.0'
+  const appVersion =
+    JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).version ?? '0.0.0'
   const total = buildSbom(npm, python, outPath, appVersion)
   ok(`SBOM 已生成：${outPath}（npm ${npm.size} + pypi ${python.size} = ${total} 个组件）`)
 }
