@@ -53,6 +53,19 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 DB = Annotated[AsyncSession, Depends(get_db)]
 
 
+async def require_storage_write(user: User, db: AsyncSession) -> None:
+    """仅上传入口在写对象前调用，避免注销越过已认证的在途上传。"""
+    from app.services.governance.data_deletion import DataRightsError
+    from app.services.governance.data_rights import lock_storage_write
+
+    try:
+        await lock_storage_write(db, user)
+    except DataRightsError as error:
+        raise HTTPException(
+            error.status_code, {"code": error.code, "message": "账户不可写入"}
+        ) from error
+
+
 async def get_mfa_enrollment_user(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)],
     db: DB,

@@ -111,3 +111,4 @@ export {
 } from './useAutomations'
 export * from './useGovernance.js'
 export * from './useAdminQueries'
+export * from './useDataRights'

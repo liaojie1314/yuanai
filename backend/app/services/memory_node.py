@@ -117,6 +117,7 @@ async def push_local_memory(*, memory: Memory, content: str, db: AsyncSession) -
         user_id=memory.user_id,
         tenant_id=memory.tenant_id,
         tool_name="memory.write",
+        node_id=node.id,
         arguments={
             "memoryId": str(memory.id),
             "content": content[:_MAX_NODE_CONTENT_CHARS],
@@ -133,16 +134,21 @@ async def push_local_memory(*, memory: Memory, content: str, db: AsyncSession) -
 async def drop_local_memory(*, memory: Memory, db: AsyncSession) -> None:
     """删除节点上的正文；节点拒绝、不可用或用户未批准时抛错，阻止云端先删掉元数据。"""
 
+    if memory.node_id is None:
+        raise LocalMemoryUnavailableError("LOCAL_MEMORY_NODE_UNAVAILABLE")
     outcome = await run_node_job(
         user_id=memory.user_id,
         tenant_id=memory.tenant_id,
         tool_name="memory.delete",
+        node_id=memory.node_id,
         arguments={"memoryId": str(memory.id)},
         db=db,
         timeout_seconds=MEMORY_NODE_TIMEOUT_SECONDS,
         approval_timeout_seconds=MEMORY_NODE_APPROVAL_TIMEOUT_SECONDS,
     )
     _raise_for_outcome(outcome)
+    if outcome.data is None or outcome.data.get("deleted") is not True:
+        raise LocalMemoryUnavailableError("LOCAL_MEMORY_DELETE_UNCONFIRMED")
 
 
 def _raise_for_outcome(outcome: NodeJobOutcome) -> None:

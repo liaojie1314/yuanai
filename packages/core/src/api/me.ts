@@ -2,11 +2,15 @@
 
 import type {
   DataJob,
+  DataJobPage,
   DataRetention,
+  DataRetentionState,
+  DataScope,
   DiagnosticsGrant,
   MePermissionKind,
   MePermissions,
   MeUsage,
+  LocalDataNodePage,
   UsageGroup,
   UsagePeriod,
   UserBudget,
@@ -92,16 +96,16 @@ export async function putMyBudgets(budgets: Partial<UserBudget>): Promise<UserBu
 
 /**
  * 发起数据导出（异步任务）
- * @returns 任务 id，轮询 getExportJob 取下载
+ * @returns 数据任务摘要，使用其 id 查询进度并下载导出包
  */
-export async function requestDataExport(): Promise<{ jobId: string }> {
-  const { data } = await apiClient.post('/me/data/export')
+export async function requestDataExport(): Promise<DataJob> {
+  const { data } = await apiClient.post<DataJob>('/me/data/export')
   return data
 }
 
 /**
  * 查询导出任务状态
- * @param jobId requestDataExport 返回值
+ * @param jobId requestDataExport 返回任务的 id
  */
 export async function getExportJob(jobId: string): Promise<DataJob> {
   const { data } = await apiClient.get<DataJob>(`/me/data/export/${jobId}`)
@@ -112,8 +116,8 @@ export async function getExportJob(jobId: string): Promise<DataJob> {
  * 发起异步删除
  * @param scope 数据类型或 all_account
  */
-export async function requestDataDelete(scope: string): Promise<{ jobId: string }> {
-  const { data } = await apiClient.post('/me/data/delete', { scope })
+export async function requestDataDelete(scope: DataScope): Promise<DataJob> {
+  const { data } = await apiClient.post<DataJob>('/me/data/delete', { scope, confirmed: true })
   return data
 }
 
@@ -128,18 +132,18 @@ export async function getDataJob(jobId: string): Promise<DataJob> {
 
 /**
  * 更新保留策略
- * @param retention 天数；空 = 永久
+ * @param retention 天数；null 清除用户期限，默认规则仍生效
  */
-export async function putRetention(retention: DataRetention): Promise<DataRetention> {
-  const { data } = await apiClient.put<DataRetention>('/me/retention', retention)
+export async function putRetention(retention: Partial<DataRetention>): Promise<DataRetentionState> {
+  const { data } = await apiClient.put<DataRetentionState>('/me/retention', retention)
   return data
 }
 
 /** 自己的执行节点列表。 */
-export async function getMyNodes(): Promise<{
-  nodes: Array<{ id: string; name?: string; status: string; lastSeenAt?: string }>
-}> {
-  const { data } = await apiClient.get('/me/nodes')
+export async function getMyNodes(page = 0): Promise<LocalDataNodePage> {
+  const { data } = await apiClient.get<LocalDataNodePage>('/me/nodes', {
+    params: { limit: 20, offset: page * 20 },
+  })
   return data
 }
 
@@ -147,6 +151,43 @@ export async function getMyNodes(): Promise<{
  * 远程清除节点本地数据（节点须在线确认）
  * @param nodeId 目标节点
  */
-export async function purgeLocalData(nodeId: string): Promise<void> {
-  await apiClient.post(`/me/nodes/${nodeId}/purge-local`)
+export async function purgeLocalData(nodeId: string): Promise<DataJob> {
+  const { data } = await apiClient.post<DataJob>(`/me/nodes/${nodeId}/purge-local`, {
+    confirmed: true,
+  })
+  return data
+}
+
+/** 读取本人数据任务历史，刷新后仍可继续查看进度。 */
+export async function getMyDataJobs(page = 0): Promise<DataJobPage> {
+  const { data } = await apiClient.get<DataJobPage>('/me/data/jobs', {
+    params: { limit: 20, offset: page * 20 },
+  })
+  return data
+}
+
+/** 下载经过所有者校验的七类导出包。 */
+export async function downloadMyData(jobId: string): Promise<Record<string, unknown>> {
+  const { data } = await apiClient.get<Record<string, unknown>>(`/me/data/export/${jobId}/download`)
+  return data
+}
+
+/** 重试失败的数据任务，保留已完成进度。 */
+export async function retryDataJob(jobId: string): Promise<DataJob> {
+  const { data } = await apiClient.post<DataJob>(`/me/data/jobs/${jobId}/retry`)
+  return data
+}
+
+/** 注销后只使用专用凭据读取本次任务摘要，凭据不放入 URL。 */
+export async function getDeletionReceipt(jobId: string, token: string): Promise<DataJob> {
+  const { data } = await apiClient.get<DataJob>(`/me/data/jobs/${jobId}/receipt`, {
+    headers: { Authorization: false, 'X-Data-Receipt': token },
+  })
+  return data
+}
+
+/** 读取保留策略与周期清理结果。 */
+export async function getRetention(): Promise<DataRetentionState> {
+  const { data } = await apiClient.get<DataRetentionState>('/me/retention')
+  return data
 }

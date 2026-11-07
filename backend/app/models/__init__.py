@@ -22,6 +22,7 @@ from app.models.automation import (
 from app.models.break_glass import BreakGlassRequest, BreakGlassStatus
 from app.models.budget import UserBudget
 from app.models.conversation import Conversation
+from app.models.data_rights import DataJob, DataRetention
 from app.models.expo_push_token import ExpoPushToken
 from app.models.feature_flag import FeatureFlag
 from app.models.file import File, MessageFile
@@ -93,6 +94,8 @@ from app.models.upload_session import FileUploadSession
 from app.models.user import User
 
 __all__ = [
+    "DataJob",
+    "DataRetention",
     "User",
     "Conversation",
     "Message",

@@ -211,6 +211,7 @@ async def test_delete_fails_when_the_node_rejects_it(
     )
     memory = _local_memory(user=test_user, assistant_id=uuid.uuid4())
     with pytest.raises(LocalMemoryUnavailableError, match="TOOL_EXECUTION_FAILED"):
+        memory.node_id = uuid.uuid4()
         await drop_local_memory(memory=memory, db=db)
 
 
@@ -228,6 +229,7 @@ async def test_approval_timeout_is_not_reported_as_an_unavailable_node(
     )
     memory = _local_memory(user=test_user, assistant_id=uuid.uuid4())
     with pytest.raises(LocalMemoryApprovalTimeoutError):
+        memory.node_id = uuid.uuid4()
         await drop_local_memory(memory=memory, db=db)
 
 
@@ -245,7 +247,9 @@ async def test_approval_wait_does_not_share_the_transport_budget(
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(
         "app.services.memory_node.run_node_job",
-        _stub_outcome(NodeJobOutcome(status="succeeded", data={"stored": True}), calls),
+        _stub_outcome(
+            NodeJobOutcome(status="succeeded", data={"stored": True, "deleted": True}), calls
+        ),
     )
     memory = _local_memory(user=test_user, assistant_id=assistant.id)
 

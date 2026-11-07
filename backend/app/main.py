@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -56,6 +56,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     from app.services.ai_service import _AI_CLIENTS
     from app.services.media_generation_service import run_media_generation_worker
     from app.services.storage_service import storage
+    from app.workers.data_rights_worker import run_data_rights_worker
 
     # 连接池里的 asyncpg 连接绑定在创建它的事件循环上。进程内重启 lifespan 时
     # （测试里的多个 TestClient、热重载）池中可能残留属于已关闭循环的连接，
@@ -84,17 +85,21 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             pass
     stop_media_worker = asyncio.Event()
     media_worker = asyncio.create_task(run_media_generation_worker(stop_media_worker))
-    yield
-    stop_media_worker.set()
-    await media_worker
-    # ── shutdown ─────────────────────────────────────────────
-    for client in _AI_CLIENTS.values():
-        await client.close()
-    _AI_CLIENTS.clear()
-    # 连接池里的 asyncpg 连接绑定在当前事件循环上。不释放就退出，下一个
-    # 事件循环（进程内重启、测试里的第二个 TestClient）会拿到属于旧循环的连接，
-    # 报 "attached to a different loop"。
-    await engine.dispose()
+    stop_data_worker = asyncio.Event()
+    data_worker = asyncio.create_task(run_data_rights_worker(stop_data_worker))
+    try:
+        yield
+    finally:
+        stop_data_worker.set()
+        data_worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await data_worker
+        stop_media_worker.set()
+        await media_worker
+        for client in _AI_CLIENTS.values():
+            await client.close()
+        _AI_CLIENTS.clear()
+        await engine.dispose()
 
 
 app = FastAPI(

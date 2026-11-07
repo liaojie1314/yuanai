@@ -54,6 +54,12 @@ class StorageService(Protocol):
     async def delete(self, key: str) -> None:
         """删除对象（不存在时静默忽略）。"""
 
+    async def purge_object(self, key: str) -> None:
+        """数据权利删除：清除该精确对象的全部版本，失败必须抛出。"""
+
+    async def purge_prefix(self, prefix: str) -> None:
+        """仅清除经过校验的单个用户头像前缀，包含旧版本。"""
+
     def get_url(self, key: str) -> str:
         """返回对象的公开访问 URL（不访问后端存储）。"""
 
@@ -181,6 +187,47 @@ class S3StorageService:
         except ClientError:
             pass
 
+    def _purge_versions(self, prefix: str, *, exact: bool) -> None:
+        """先分页枚举再删除，避免边删除边翻页漏掉版本或删除标记。"""
+        objects = []
+        paginator = self._client.get_paginator("list_object_versions")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+            for item in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
+                if not exact or item["Key"] == prefix:
+                    objects.append({"Key": item["Key"], "VersionId": item["VersionId"]})
+        for start in range(0, len(objects), 1000):
+            result = self._client.delete_objects(
+                Bucket=self.bucket, Delete={"Objects": objects[start : start + 1000], "Quiet": True}
+            )
+            errors = result.get("Errors", [])
+            if errors:
+                raise ClientError({"Error": errors[0]}, "DeleteObjects")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+            if any(
+                not exact or item["Key"] == prefix
+                for item in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]
+            ):
+                raise OSError("DATA_STORAGE_DELETE_UNCONFIRMED")
+        if exact:
+            try:
+                self._client.head_object(Bucket=self.bucket, Key=prefix)
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") in {"NoSuchKey", "NotFound", "404"}:
+                    return
+                raise
+            raise OSError("DATA_STORAGE_DELETE_UNCONFIRMED")
+
+    async def purge_object(self, key: str) -> None:
+        """永久清除精确 key 的内容、历史版本与删除标记。"""
+        if not key or key.endswith("/"):
+            raise ValueError("DATA_STORAGE_KEY_INVALID")
+        await asyncio.to_thread(self._purge_versions, key, exact=True)
+
+    async def purge_prefix(self, prefix: str) -> None:
+        """数据注销只允许固定的单用户头像目录，不支持任意前缀删除。"""
+        _validate_avatar_prefix(prefix)
+        await asyncio.to_thread(self._purge_versions, prefix, exact=False)
+
     def get_url(self, key: str) -> str:
         return f"{self.public_url.rstrip('/')}/{key}"
 
@@ -290,8 +337,34 @@ class LocalStorageService:
             return
         target.unlink(missing_ok=True)
 
+    async def purge_object(self, key: str) -> None:
+        """严格删除本地对象，不吞路径校验和文件系统错误。"""
+        self._resolve_path(key).unlink(missing_ok=True)
+
+    async def purge_prefix(self, prefix: str) -> None:
+        """清除当前用户的全部历史头像，不跟随目录符号链接。"""
+        _validate_avatar_prefix(prefix)
+        if (self._base / prefix).is_symlink():
+            raise ValueError("DATA_STORAGE_PREFIX_INVALID")
+        target = self._resolve_path(prefix)
+        if target.exists():
+            await asyncio.to_thread(shutil.rmtree, target)
+
     def get_url(self, key: str) -> str:
         return f"{settings.local_uploads_base_url.rstrip('/')}/{key}"
+
+
+def _validate_avatar_prefix(prefix: str) -> None:
+    """前缀必须精确为单个 UUID 用户的头像目录。"""
+    pieces = prefix.split("/")
+    if len(pieces) != 3 or pieces[0] != "avatars" or pieces[2] != "":
+        raise ValueError("DATA_STORAGE_PREFIX_INVALID")
+    try:
+        identifier = uuid.UUID(pieces[1])
+    except ValueError as error:
+        raise ValueError("DATA_STORAGE_PREFIX_INVALID") from error
+    if str(identifier) != pieces[1]:
+        raise ValueError("DATA_STORAGE_PREFIX_INVALID")
 
 
 # ── 工厂 ──────────────────────────────────────────────────────────────────────

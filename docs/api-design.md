@@ -1343,6 +1343,45 @@ signature = HMAC-SHA256(secret, f"{timestamp}.{raw_body}").hexdigest()
 未提交字段保持原值。个人预算拒绝未知字段与不合法数值；配置修改与运行时预留使用同一用户锁，
 并记录最小审计。自动化预算只更新自有、同租户定义，不会隐式改变状态或目标。
 
+## 数据权利与本机设备
+
+除专用注销回执外，以下接口均校验当前用户及其租户。任务响应包含 `id`、`operation`、
+`scope`、`status`、`progress`、`completedItems`、`totalItems`、`nodeId`、`error`、
+`createdAt`、`finishedAt`、`expiresAt` 和 `downloadAvailable`；状态为
+`pending`、`running`、`completed` 或 `failed`。错误只返回稳定错误码，不返回内部异常正文。
+
+| 方法      | 路径                            | 输入与返回                                                                          |
+| --------- | ------------------------------- | ----------------------------------------------------------------------------------- |
+| POST      | `/me/data/export`               | 无请求体；返回 202 与异步任务                                                       |
+| GET       | `/me/data/export/{id}`          | 导出任务摘要                                                                        |
+| GET       | `/me/data/export/{id}/download` | 仅本人可下载未过期的完成任务；返回 JSON 附件，`Cache-Control: no-store`             |
+| POST      | `/me/data/delete`               | `{ "scope": "conversations", "confirmed": true }`；返回 202 与任务                  |
+| GET       | `/me/data/jobs`                 | `limit` 为 1–100（默认 20），`offset` 默认 0；返回 `jobs` 与 `total`                |
+| GET       | `/me/data/jobs/{id}`            | 本人任务的持久进度                                                                  |
+| POST      | `/me/data/jobs/{id}/retry`      | 从失败任务的未完成部分重试                                                          |
+| GET       | `/me/data/jobs/{id}/receipt`    | 仅以 `X-Data-Receipt` 请求头读取对应注销任务摘要，不需要登录                        |
+| GET / PUT | `/me/retention`                 | 读取或局部修改 `conversationsDays`、`screenshotDays`、`toolLogDays`、`artifactDays` |
+| GET       | `/me/nodes`                     | `limit`/`offset` 分页，返回 `nodes`、`total`、`unassignedMemoryCount`               |
+| POST      | `/me/nodes/{id}/purge-local`    | `{ "confirmed": true }`；指定在线设备，返回 202 与清除任务                          |
+
+删除范围为 `conversations`、`runs`、`memories`、`knowledge`、`skills`、`automations`
+或 `all_account`。同一用户只能有一个待处理或运行中的数据任务。
+导出包含会话、Run 元数据、记忆、知识元数据、Skills、自动化和最小审计摘要，不包含认证
+凭据、知识正文或本机记忆正文；完成后 24 小时失效，发起删除也会使旧导出副本失效。
+
+账户注销前如存在活动任务、上传或未结算账本，返回 `DATA_WORK_IN_PROGRESS`。
+受理后禁用登录并暂停自动化；独立计费、安全与不可变审计记录按治理规则保留。
+`receiptToken` 仅在受理注销时交付，有效期 7 天；仅允许读取该任务，不能用于下载或重试。
+请求回执时不要携带已经失效的 Bearer，凭据不得放入 URL；错误或过期的回执返回 404。
+
+保留天数为 1–3650 的整数，`null` 清除用户配置，未提交字段保持原值；响应同时返回
+`defaultArtifactDays`、`lastSweptAt`、`lastError`。API 进程中的周期消费者执行清理；
+工具日志只清正文及相关副本，保留执行身份、幂等标识和计费记录。
+
+节点响应提供配对状态、版本、最后心跳、本机记忆条数及 `canPurge`。
+当前协议未提供字节量，`localMemoryBytes` 返回 `null`；未绑定节点的历史记忆另行计数。
+清除严格绑定记忆所属节点，收到成功删除回包后才移除云端索引；离线或失败保留索引和失败进度。
+
 ## 通用约定
 
 ### 分页规范

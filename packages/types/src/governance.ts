@@ -326,20 +326,70 @@ export interface MePermissions {
   agentPaused: boolean
 }
 
-/** 数据导出/删除异步任务。 */
+/** 数据删除支持的业务范围；审计与计费历史独立保留。 */
+export type DataScope =
+  'conversations' | 'runs' | 'memories' | 'knowledge' | 'skills' | 'automations' | 'all_account'
+
+/** 数据权利异步任务；导出正文由独立的所有者下载接口返回。 */
 export interface DataJob {
   id: string
-  scope: string
+  operation: 'export' | 'delete' | 'purge_local'
+  scope: DataScope
   status: 'pending' | 'running' | 'completed' | 'failed'
   progress: number
-  error?: string
+  completedItems: number
+  totalItems: number
+  nodeId: string | null
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+  expiresAt: string | null
+  downloadAvailable: boolean
+  receiptToken: string | null
 }
 
-/** 数据保留策略（天；空 = 永久）。 */
+/** 本人数据任务的持久历史。 */
+export interface DataJobPage {
+  jobs: DataJob[]
+  total: number
+}
+
+/** 数据保留策略；null 清除用户期限，单件 Artifact 的到期时间仍生效。 */
 export interface DataRetention {
-  conversationsDays?: number
-  toolLogDays?: number
-  artifactDays?: number
+  conversationsDays: number | null
+  screenshotDays: number | null
+  toolLogDays: number | null
+  artifactDays: number | null
+}
+
+/** 策略及实际周期清理结果。 */
+export interface DataRetentionState extends DataRetention {
+  defaultArtifactDays: number | null
+  lastSweptAt: string | null
+  lastError: string | null
+}
+
+/** 用户已登记的本机数据节点；未报告的字节占用明确为 null。 */
+export interface LocalDataNode {
+  id: string
+  name: string
+  platform: string
+  appVersion: string
+  protocolVersion: string | null
+  requiredProtocolVersion: string
+  status: 'online' | 'offline' | 'revoked'
+  lastSeenAt: string | null
+  paired: boolean
+  localMemoryCount: number
+  localMemoryBytes: number | null
+  canPurge: boolean
+}
+
+/** 分页设备列表与失去节点关联的历史记忆计数。 */
+export interface LocalDataNodePage {
+  nodes: LocalDataNode[]
+  total: number
+  unassignedMemoryCount: number
 }
 
 /** 当前认证用户的后台权限快照；权限由后端角色矩阵产生。 */

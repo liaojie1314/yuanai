@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 
-from app.api.deps import DB, CurrentUser, TenantContext
+from app.api.deps import DB, CurrentUser, TenantContext, require_storage_write
 from app.core.config import settings
 from app.models.file import File
 from app.models.upload_session import FileUploadSession
@@ -212,6 +212,7 @@ async def upload_file(
     filename = file.filename or "upload"
     content_type = file.content_type or "application/octet-stream"
     key = _build_object_key(await tenant_namespace(db, ctx[0]), current_user.id, filename)
+    await require_storage_write(current_user, db)
     await storage.put_object(key, content, content_type)
 
     db_file = File(
@@ -271,6 +272,7 @@ async def create_upload_session(
 
     # 新建：先生成 S3 multipart upload_id，再落库
     key = _build_object_key(await tenant_namespace(db, ctx[0]), current_user.id, req.filename)
+    await require_storage_write(current_user, db)
     upload_id = await storage.create_multipart(key, req.mime_type)
 
     session = FileUploadSession(
@@ -327,6 +329,7 @@ async def upload_chunk(
 
     # S3 分片编号从 1 开始
     part_number = chunk_index + 1
+    await require_storage_write(current_user, db)
     etag = await storage.upload_part(session.s3_key, session.s3_upload_id, part_number, data)
 
     # 幂等：若客户端重传同一个分片，覆盖既有 ETag 记录
@@ -372,6 +375,7 @@ async def complete_upload_session(
         )
 
     # 触发 S3 合并
+    await require_storage_write(current_user, db)
     await storage.complete_multipart(
         session.s3_key, session.s3_upload_id, list(session.s3_parts or [])
     )

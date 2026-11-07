@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
-from app.api.deps import DB, CurrentUser, MfaEnrollmentUser
+from app.api.deps import DB, CurrentUser, MfaEnrollmentUser, require_storage_write
 from app.models.user import User
 from app.schemas.auth import (
     AuthResponse,
@@ -249,6 +249,7 @@ async def upload_avatar(file: UploadFile, current_user: CurrentUser, db: DB) -> 
         raise HTTPException(413, {"code": "FILE_TOO_LARGE", "message": "头像文件不能超过 5 MB"})
 
     key = f"avatars/{current_user.id}/{uuid.uuid4()}.{ext}"
+    await require_storage_write(current_user, db)
     url = await storage.put_object(key, content, file.content_type)
     current_user.avatar_url = url
     await db.commit()

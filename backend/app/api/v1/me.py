@@ -8,13 +8,24 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from app.api.deps import DB, CurrentUser
 from app.schemas.budget import UserBudgetResponse, UserBudgetUpdate
+from app.schemas.data_rights import (
+    DataDeleteRequest,
+    DataJobPage,
+    DataJobResponse,
+    DataRetentionResponse,
+    DataRetentionUpdate,
+    LocalNodePage,
+    LocalPurgeRequest,
+)
 from app.schemas.me_permissions import (
     AgentPauseRequest,
     AgentPauseResponse,
@@ -28,12 +39,144 @@ from app.services.governance import (
     audit_service,
     break_glass_service,
     budget_service,
+    data_rights,
     me_permissions,
     me_usage,
 )
 from app.services.governance.break_glass_service import BreakGlassError
+from app.services.governance.data_deletion import DataRightsError
 
 router = APIRouter(prefix="/me", tags=["me"])
+
+
+def _data_error(error: DataRightsError) -> HTTPException:
+    return HTTPException(error.status_code, {"code": error.code, "message": error.code})
+
+
+@router.post("/data/export", response_model=DataJobResponse, status_code=202)
+async def request_export(current_user: CurrentUser, db: DB) -> DataJobResponse:
+    """受理本人七类数据的异步导出。"""
+    try:
+        return await data_rights.request_job(db, current_user, "export")
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/data/export/{job_id}", response_model=DataJobResponse)
+async def export_status(job_id: uuid.UUID, current_user: CurrentUser, db: DB) -> DataJobResponse:
+    """查询本人的导出任务，不返回包内正文。"""
+    try:
+        return data_rights.job_response(await data_rights.get_job(db, current_user, job_id))
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/data/export/{job_id}/download")
+async def export_download(job_id: uuid.UUID, current_user: CurrentUser, db: DB) -> JSONResponse:
+    """经所有权校验后下载完整数据，禁止中间缓存保存。"""
+    try:
+        payload = await data_rights.download_export(db, current_user, job_id)
+    except DataRightsError as error:
+        raise _data_error(error) from error
+    return JSONResponse(
+        payload,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="yuanai-data-{job_id}.json"',
+        },
+    )
+
+
+@router.post("/data/delete", response_model=DataJobResponse, status_code=202)
+async def request_delete(
+    req: DataDeleteRequest, current_user: CurrentUser, db: DB
+) -> DataJobResponse:
+    """明确确认后异步删除指定数据类型或账户。"""
+    try:
+        return await data_rights.request_job(db, current_user, "delete", req.scope)
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/data/jobs", response_model=DataJobPage)
+async def list_data_jobs(
+    current_user: CurrentUser,
+    db: DB,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> DataJobPage:
+    """读取本人持久化的数据任务历史。"""
+    return await data_rights.list_jobs(db, current_user, limit, offset)
+
+
+@router.get("/data/jobs/{job_id}", response_model=DataJobResponse)
+async def data_job_status(job_id: uuid.UUID, current_user: CurrentUser, db: DB) -> DataJobResponse:
+    """读取本人数据任务的真实进度。"""
+    try:
+        return data_rights.job_response(await data_rights.get_job(db, current_user, job_id))
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/data/jobs/{job_id}/receipt", response_model=DataJobResponse)
+async def account_deletion_receipt(
+    job_id: uuid.UUID,
+    db: DB,
+    token: Annotated[str, Header(alias="X-Data-Receipt", min_length=20, max_length=200)],
+) -> DataJobResponse:
+    """注销后仅以专用回执凭据查看该任务，不接受其访问其他用户资源。"""
+    try:
+        return await data_rights.read_receipt(db, job_id, token)
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.post("/data/jobs/{job_id}/retry", response_model=DataJobResponse)
+async def retry_data_job(job_id: uuid.UUID, current_user: CurrentUser, db: DB) -> DataJobResponse:
+    """恢复本人失败任务的未完成部分。"""
+    try:
+        return await data_rights.retry_job(db, current_user, job_id)
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/retention", response_model=DataRetentionResponse)
+async def get_data_retention(current_user: CurrentUser, db: DB) -> DataRetentionResponse:
+    """读取数据保留策略和最近执行结果。"""
+    return await data_rights.get_retention(db, current_user)
+
+
+@router.put("/retention", response_model=DataRetentionResponse)
+async def update_data_retention(
+    req: DataRetentionUpdate, current_user: CurrentUser, db: DB
+) -> DataRetentionResponse:
+    """保存会话、截图、工具日志与产物保留天数。"""
+    try:
+        return await data_rights.save_retention(db, current_user, req)
+    except DataRightsError as error:
+        raise _data_error(error) from error
+
+
+@router.get("/nodes", response_model=LocalNodePage)
+async def get_local_nodes(
+    current_user: CurrentUser,
+    db: DB,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> LocalNodePage:
+    """列出保存本机数据的节点、实际在线状态和可核实占用。"""
+    return await data_rights.list_nodes(db, current_user, limit, offset)
+
+
+@router.post("/nodes/{node_id}/purge-local", response_model=DataJobResponse, status_code=202)
+async def purge_local_node(
+    node_id: uuid.UUID, req: LocalPurgeRequest, current_user: CurrentUser, db: DB
+) -> DataJobResponse:
+    """向指定在线节点发起逐条清除，进度等待真实节点确认。"""
+    try:
+        return await data_rights.request_job(db, current_user, "purge_local", "memories", node_id)
+    except DataRightsError as error:
+        raise _data_error(error) from error
 
 
 @router.get("/usage", response_model=MeUsageResponse)

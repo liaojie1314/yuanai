@@ -2506,6 +2506,7 @@ async def select_fresh_node(
     tool_name: str,
     db: AsyncSession,
     now: datetime | None = None,
+    node_id: uuid.UUID | None = None,
 ) -> ExecutionNode | None:
     """选出当前用户下心跳新鲜、且策略允许该工具的节点。
 
@@ -2513,11 +2514,19 @@ async def select_fresh_node(
     """
 
     current_time = now or datetime.now(UTC)
-    nodes = await db.scalars(
+    statement = (
         select(ExecutionNode)
-        .where(ExecutionNode.user_id == user_id, node_is_fresh(current_time))
+        .join(User, User.id == ExecutionNode.user_id)
+        .where(
+            ExecutionNode.user_id == user_id,
+            ExecutionNode.tenant_id == User.tenant_id,
+            node_is_fresh(current_time),
+        )
         .order_by(ExecutionNode.last_seen_at.desc())
     )
+    if node_id is not None:
+        statement = statement.where(ExecutionNode.id == node_id)
+    nodes = await db.scalars(statement)
     for node in nodes:
         allowed = _string_list(node.policy.get("allowed_tools")) if node.policy else []
         if tool_name in allowed and tool_name in (node.capabilities or []):
@@ -2551,6 +2560,7 @@ async def run_node_job(
     timeout_seconds: float,
     approval_timeout_seconds: float | None = None,
     now: datetime | None = None,
+    node_id: uuid.UUID | None = None,
 ) -> NodeJobOutcome:
     """向用户的在线节点派发一个作业并等待终态。
 
@@ -2563,20 +2573,39 @@ async def run_node_job(
     完全健康的节点被判成超时，而投递本身已经吃掉了其中一部分。
     """
 
-    node = await select_fresh_node(user_id=user_id, tool_name=tool_name, db=db, now=now)
-    if node is None:
+    node = await select_fresh_node(
+        user_id=user_id, tool_name=tool_name, db=db, now=now, node_id=node_id
+    )
+    if node is None or node.tenant_id != tenant_id:
         return NodeJobOutcome(status="unavailable")
     service = ToolRuntimeService()
-    try:
-        execution = await service.create_execution(
-            user_id=user_id,
-            tenant_id=tenant_id,
-            tool_name=tool_name,
-            arguments=arguments,
-            execution_location="desktop",
-            db=db,
-            node_id=node.id,
+    execution: ToolExecution | None = None
+    if tool_name == "memory.delete":
+        # 删除本机记忆是幂等动作；重启后接回未终结作业，不能丢下旧任务另建一份。
+        execution = await db.scalar(
+            select(ToolExecution)
+            .where(
+                ToolExecution.user_id == user_id,
+                ToolExecution.tenant_id == tenant_id,
+                ToolExecution.node_id == node.id,
+                ToolExecution.tool_name == tool_name,
+                ToolExecution.arguments_hash == payload_hash(arguments),
+                ToolExecution.status.in_([ToolExecutionStatus.queued, ToolExecutionStatus.running]),
+            )
+            .order_by(ToolExecution.created_at)
+            .limit(1)
         )
+    try:
+        if execution is None:
+            execution = await service.create_execution(
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                execution_location="desktop",
+                db=db,
+                node_id=node.id,
+            )
     except ToolRuntimeError as error:
         # 登记失败（工具未注册、参数不合法、节点刚被撤销）与节点执行失败对调用方等价。
         return NodeJobOutcome(status="failed", error_code=str(error))

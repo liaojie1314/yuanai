@@ -553,3 +553,35 @@ pnpm --filter @yuanai/web test:e2e usage-real --project=chromium
 
 用例验证保存、清空、刷新、分组、双语与窄屏主题。它创建一个未来触发且立即暂停的
 合成自动化，结束后删除该定义并恢复原个人预算；不会运行自动化或调用付费模型。
+
+## 数据与设备中心
+
+Web 账号菜单中的「数据导出与删除」和「设备与本机数据」分别进入 `/agent/data` 与
+`/agent/devices`。页面沿用 Web 的语言和主题，可生成七类 JSON 导出包、查看下载与任务进度、
+按类型删除数据、设置保留期限，以及管理保存本机记忆的设备。
+
+数据任务和保留清理由 API 生命周期中的 worker 自动处理，运行 `pnpm dev:real` 即可启用，
+不需要另起数据清理进程。任务进度持久化，API 重启后可继续；导出完成后 24 小时过期。
+保留期限清空只移除用户配置，产物本身的有效期仍生效；删除不可撤回。
+
+整账户删除会先拒绝新登录、暂停自动化，并清理账户业务数据及对象存储历史版本。
+如仍有未结束任务、上传或未结算费用，会提示先处理这些工作。受理后浏览器转到公开的
+`/data-deletion` 回执页，无需已失效的登录态；回执仅能查询这一项删除任务，不能下载数据。
+计费、安全与不可变审计记录按治理规则保留，页面明确提示这些边界。
+
+本机清除需要所属节点在线并允许删除记忆。页面显示真实条数；节点未报告的字节量显示未知。
+离线失败时保留云端索引，不能把「已发出清除请求」当作磁盘已清除。
+
+真实浏览器测试需专用隔离账户、已有系统 Chrome，以及测试对应的合成数据：
+
+```bash
+pnpm --filter @yuanai/web test:e2e data-rights-real --project=chromium
+pnpm --filter @yuanai/web test:e2e data-node-real --project=chromium
+pnpm --filter @yuanai/web test:e2e data-pages-real --project=chromium
+```
+
+在本地环境提供 `DATA_E2E_EMAIL`、`DATA_E2E_PASSWORD`；注销测试另外提供可被真实删除的
+`DATA_DELETE_E2E_EMAIL`、`DATA_DELETE_E2E_PASSWORD`。保留用例需要已过期合成会话
+`DATA_E2E_EXPIRED_CONVERSATION`；节点用例需要实际运行的专用节点及其 `DATA_NODE_E2E_ID`、
+`DATA_NODE_E2E_NAME`。已有浏览器通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定。
+缺少相应前提时用例明确跳过，不计为验收。登录与回执凭据不录入截图、录像或 trace。

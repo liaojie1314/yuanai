@@ -2,12 +2,14 @@ import {
   BookOpen,
   Bot,
   Brain,
+  Database,
   ListChecks,
   Repeat,
   ShieldCheck,
   Sparkles,
   Wrench,
   Wallet,
+  Monitor,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -38,4 +40,6 @@ export const AGENT_CENTERS: readonly AgentCenterEntry[] = [
   { href: '/agent/approvals', labelKey: 'chat.sidebar.agentApprovals', icon: ShieldCheck },
   { href: '/agent/permissions', labelKey: 'permissions.title', icon: ShieldCheck },
   { href: '/agent/usage', labelKey: 'usage.title', icon: Wallet },
+  { href: '/agent/data', labelKey: 'data.title', icon: Database },
+  { href: '/agent/devices', labelKey: 'devices.title', icon: Monitor },
 ]
