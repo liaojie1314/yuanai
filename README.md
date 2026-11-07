@@ -38,6 +38,10 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 
 ![默认助理设置](docs/assets/screenshots/web-agent-settings.png)
 
+用量与预算显示模型账本及待结算预留，可编辑个人与自动化上限；示例为合成账本。
+
+![用量与预算](docs/assets/screenshots/web-usage-center.png)
+
 ### 桌面端（Electron）
 
 | 登录                                                   | 对话                                                  |
@@ -292,7 +296,7 @@ yuanai/
 知识入库流水线、Webhook 触发等核心机制未实现；桌面端 `yuanai://` 未向系统注册；
 移动端原生 Google 登录未实现等）。**其中 Phase 7 的核心机制已于 2026-09-29 至 10-03
 陆续补齐**，见下文各次更新。Phase 8 正在功能分支实施，独立 `apps/admin` 已实现，
-用户权限中心已接通，预算、数据与设备中心及整阶段验收仍在进行中；详情见[交付状态总表 §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中)。
+用户权限中心和模型用量/预算编辑已接通，非模型费用归集、数据与设备中心及整阶段验收仍在进行中；详情见[交付状态总表 §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中)。
 Phase 9-17 仅有阶段文档（Phase 13 实时视频、
 Phase 14 终端 TUI、Phase 15 小程序端为 2026-09-17 新增；Phase 16 上下文工程、
 Phase 17 多 Agent 协作为 2026-10-07 新增）。

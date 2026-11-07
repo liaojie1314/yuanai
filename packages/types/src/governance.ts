@@ -80,11 +80,11 @@ export interface ModelPriceInput {
   audio?: number | null
 }
 
-/** 用户预算上限；空 = 不限。 */
+/** 用户预算上限；null 表示不另设此层上限，金额用十进制字符串。 */
 export interface UserBudget {
-  monthlyTokenLimit?: number
-  monthlyCostCnyLimit?: number
-  dailyCostCnyLimit?: number
+  monthlyTokenLimit: number | null
+  monthlyCostCnyLimit: string | null
+  dailyCostCnyLimit: string | null
   softWarnPercent: number
 }
 
@@ -270,14 +270,35 @@ export interface DiagnosticRetry {
   status: string
 }
 
-/** 用户自己的用量聚合。 */
+/** 与后端预算闸一致的 UTC 结算窗口。 */
+export type UsagePeriod = 'today' | 'month'
+
+/** 个人费用可使用的分组维度。 */
+export type UsageGroup = 'model' | 'assistant' | 'automation'
+
+/** 已结算模型费用的单个分组，历史资源名称可以为空。 */
+export interface UsageBreakdown {
+  key: string | null
+  label: string | null
+  tokens: number
+  costCny: string
+}
+
+/** 用户自己的账本汇总及当前文件占用，金额保持服务端精度。 */
 export interface MeUsage {
+  period: UsagePeriod
+  groupBy: UsageGroup
+  since: string
+  timezone: 'UTC'
   reservedTokens: number
-  reservedCostCny: number
+  reservedCostCny: string
   runs: number
   tokens: number
-  costCny: number
+  costCny: string
   toolCalls: number
+  storageBytes: number
+  breakdown: UsageBreakdown[]
+  breakdownTotal: number
 }
 
 /** 用户权限总览的授权分类。 */

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from app.api.deps import DB, CurrentUser
+from app.schemas.budget import UserBudgetResponse, UserBudgetUpdate
 from app.schemas.me_permissions import (
     AgentPauseRequest,
     AgentPauseResponse,
@@ -22,10 +23,44 @@ from app.schemas.me_permissions import (
     RevocationResponse,
     RevokeKind,
 )
-from app.services.governance import audit_service, break_glass_service, me_permissions
+from app.schemas.me_usage import MeUsageResponse, UsageGroup, UsagePeriod
+from app.services.governance import (
+    audit_service,
+    break_glass_service,
+    budget_service,
+    me_permissions,
+    me_usage,
+)
 from app.services.governance.break_glass_service import BreakGlassError
 
 router = APIRouter(prefix="/me", tags=["me"])
+
+
+@router.get("/usage", response_model=MeUsageResponse)
+async def get_usage(
+    current_user: CurrentUser,
+    db: DB,
+    period: UsagePeriod = "month",
+    group_by: UsageGroup = "model",
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> MeUsageResponse:
+    """读取当前用户的预算窗口用量和费用分组。"""
+    return await me_usage.get_usage(db, current_user, period, group_by, limit, offset)
+
+
+@router.get("/budgets", response_model=UserBudgetResponse)
+async def get_budgets(current_user: CurrentUser, db: DB) -> UserBudgetResponse:
+    """读取本人的预算上限与软提醒阈值。"""
+    return await budget_service.get_user_budget(db, current_user)
+
+
+@router.put("/budgets", response_model=UserBudgetResponse)
+async def update_budgets(
+    request: UserBudgetUpdate, current_user: CurrentUser, db: DB
+) -> UserBudgetResponse:
+    """保存本人的预算配置，未给出的字段保持原值。"""
+    return await budget_service.save_user_budget(db, current_user, request)
 
 
 @router.get("/permissions", response_model=PermissionsResponse)

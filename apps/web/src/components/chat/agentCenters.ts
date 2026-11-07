@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wrench,
+  Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -36,4 +37,5 @@ export const AGENT_CENTERS: readonly AgentCenterEntry[] = [
   { href: '/agent/runs', labelKey: 'chat.sidebar.agentRuns', icon: ListChecks },
   { href: '/agent/approvals', labelKey: 'chat.sidebar.agentApprovals', icon: ShieldCheck },
   { href: '/agent/permissions', labelKey: 'permissions.title', icon: ShieldCheck },
+  { href: '/agent/usage', labelKey: 'usage.title', icon: Wallet },
 ]

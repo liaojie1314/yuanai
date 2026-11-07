@@ -18,6 +18,8 @@ from app.models.budget import UserBudget
 from app.models.model_config import ModelConfig
 from app.models.safety_event import SafetyEvent, SafetySeverity
 from app.models.user import User
+from app.schemas.budget import UserBudgetResponse, UserBudgetUpdate
+from app.services.governance import audit_service
 from app.services.governance.flag_service import record_denial, record_safety_event
 from app.services.governance.policy_service import EffectivePolicy
 from app.services.push_service import send_to_user
@@ -113,6 +115,41 @@ def _lock_key(user_id: uuid.UUID) -> int:
     return int(hashlib.sha1(f"budget:{user_id}".encode()).hexdigest()[:12], 16)
 
 
+async def lock_user_budget(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """预算配置变更与调用预留使用同一把事务锁。"""
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user_id)})
+
+
+async def get_user_budget(db: AsyncSession, user: User) -> UserBudgetResponse:
+    """读取个人配置，未配置时仅受平台和策略限制。"""
+    budget = await db.get(UserBudget, str(user.id), populate_existing=True)
+    return UserBudgetResponse.model_validate(budget) if budget is not None else UserBudgetResponse()
+
+
+async def save_user_budget(
+    db: AsyncSession, user: User, request: UserBudgetUpdate
+) -> UserBudgetResponse:
+    """串行合并显式字段，保留零值和清空语义，并记录修改字段。"""
+    await lock_user_budget(db, user.id)
+    budget = await db.get(UserBudget, str(user.id), populate_existing=True)
+    if budget is None:
+        budget = UserBudget(user_id=str(user.id), soft_warn_percent=80)
+        db.add(budget)
+    for field in request.model_fields_set:
+        setattr(budget, field, getattr(request, field))
+    await audit_service.record(
+        db,
+        action="budget.update",
+        actor=user,
+        resource_type="user_budget",
+        resource_id=str(user.id),
+        outcome="success",
+        detail={"fields": sorted(request.model_fields_set)},
+    )
+    await db.commit()
+    return UserBudgetResponse.model_validate(budget)
+
+
 async def window_spend(db: AsyncSession, user_id: uuid.UUID, start: datetime) -> WindowSpend:
     """按每次调用时间聚合已结算消费及未确认预留，兼容旧 Run 汇总。"""
     calls = (
@@ -183,7 +220,7 @@ async def check_budget_gate(
     判定与聚合在同一事务内，以用户级咨询锁串行化。
     """
 
-    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    await lock_user_budget(db, user.id)
     now = datetime.now(UTC)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -312,7 +349,7 @@ async def check_step_budget(
     """不扣减地校验当前Step剩余额度；不通知路径不提交调用方事务。"""
     automation = await automation_for_run(db, run.id)
     await check_budget_gate(db, user, automation, emit_events=emit_events)
-    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    await lock_user_budget(db, user.id)
     tokens, cost, duration = await effective_budgets(db, user, automation, policy=policy, run=run)
     concurrency = (policy.rules.get("limits") or {}).get("max_concurrency") if policy else None
     if concurrency is not None:
@@ -419,7 +456,7 @@ async def reserve_model_call(
     if run.user_id != user.id:
         raise BudgetExceededError("reservation_owner", "预留归属不匹配")
     with db.no_autoflush:
-        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+        await lock_user_budget(db, user.id)
         await db.refresh(
             run,
             [
@@ -509,7 +546,7 @@ async def settle_model_call(
         raise BudgetExceededError("usage_unconfirmed", str(error)) from error
     if run.user_id != user.id:
         raise BudgetExceededError("reservation_owner", "预留归属不匹配")
-    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(user.id)})
+    await lock_user_budget(db, user.id)
     call = await db.scalar(
         select(AgentModelCall)
         .where(AgentModelCall.run_id == run.id, AgentModelCall.settled.is_(False))

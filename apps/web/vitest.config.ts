@@ -24,10 +24,10 @@ export default defineConfig({
       ],
       // 防退化棘轮：阈值取当前实测值向下取整，只用于拦住「覆盖率变差」，不是目标值。
       thresholds: {
-        lines: 44,
-        functions: 50,
-        branches: 70,
-        statements: 44,
+        lines: 52,
+        functions: 59,
+        branches: 76,
+        statements: 52,
       },
     },
   },

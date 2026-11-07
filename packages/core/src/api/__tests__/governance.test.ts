@@ -45,9 +45,14 @@ const handlers = [
     })
   ),
   http.put(`${BASE}/me/budgets`, async ({ request }) => {
-    const body = (await request.json()) as Record<string, unknown>
-    expect(body['monthlyCostCnyLimit']).toBe(10)
-    return HttpResponse.json({ softWarnPercent: 80, monthlyCostCnyLimit: 10 })
+    const body: unknown = await request.json()
+    expect(body).toEqual({ monthlyCostCnyLimit: '10' })
+    return HttpResponse.json({
+      softWarnPercent: 80,
+      monthlyTokenLimit: null,
+      monthlyCostCnyLimit: '10.0000',
+      dailyCostCnyLimit: null,
+    })
   }),
 ]
 
@@ -69,8 +74,8 @@ describe('governance api clients', () => {
   it('me 接口按 camelCase 序列化', async () => {
     const perms = await meApi.getMyPermissions()
     expect(perms.agentPaused).toBe(false)
-    const saved = await meApi.putMyBudgets({ monthlyCostCnyLimit: 10 })
-    expect(saved.monthlyCostCnyLimit).toBe(10)
+    const saved = await meApi.putMyBudgets({ monthlyCostCnyLimit: '10' })
+    expect(saved.monthlyCostCnyLimit).toBe('10.0000')
   })
 
   it('权限分页参数与撤销数量按实际接口传递', async () => {

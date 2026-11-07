@@ -26,8 +26,15 @@ export interface AutomationCreateInput {
   trigger: AutomationTriggerInput
 }
 
+/** 自动化的独立预算；null 清空，0 为有效的零额度。 */
+export interface AutomationBudget {
+  budgetPerRunCny: string | null
+  budgetDailyCny: string | null
+  budgetMonthlyCny: string | null
+}
+
 /** 自动化的可编辑字段。 */
-export interface AutomationUpdateInput {
+export interface AutomationUpdateInput extends Partial<AutomationBudget> {
   name?: string
   goal?: string
   model?: string
@@ -64,7 +71,7 @@ export interface AutomationRun {
 }
 
 /** 自动化控制中心展示的定义与最近触发记录。 */
-export interface Automation {
+export interface Automation extends AutomationBudget {
   id: string
   userId: string
   assistantId: string

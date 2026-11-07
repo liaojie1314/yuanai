@@ -1324,6 +1324,25 @@ signature = HMAC-SHA256(secret, f"{timestamp}.{raw_body}").hexdigest()
 
 ---
 
+## 个人用量与预算
+
+| 方法  | 路径                | 输入                                                                                               | 响应                                                                                                  |
+| ----- | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET   | `/me/usage`         | `period=today\|month`、`group_by=model\|assistant\|automation`、`limit`（1–100，默认20）、`offset` | 统计起点、UTC 时区、任务数、Token、模型费用、未结算预留、工具调用次数、当前文件字节数、分组及分组总数 |
+| GET   | `/me/budgets`       | 无                                                                                                 | `monthlyTokenLimit`、`monthlyCostCnyLimit`、`dailyCostCnyLimit`、`softWarnPercent`                    |
+| PUT   | `/me/budgets`       | 上述字段的局部更新                                                                                 | 保存后的完整预算                                                                                      |
+| PATCH | `/automations/{id}` | 在既有更新字段上增加 `budgetPerRunCny`、`budgetDailyCny`、`budgetMonthlyCny`                       | 自动化完整响应，包含三种预算                                                                          |
+
+费用来自独立 `AgentModelCall` 账本，删除 Run 不删除历史费用；响应金额为十进制字符串。
+`costCny` 与 `reservedCostCny` 分开返回，`breakdown` 含 `key`、`label`、`tokens`、`costCny`，
+`breakdownTotal` 为分页前的分组数。已删除资源的 `label` 可以为 `null`；查询及名称关联仅限本人和租户。
+文件占用为当前总量，工具调用为周期计数；当前费用不包含工具、沙箱、存储及其他第三方收费。
+
+预算金额支持非负十进制字符串，最多 8 位整数、4 位小数；Token 上限为非负整数且不超过
+2147483647，提醒阈值为 1–100 的整数。金额和 Token 的 `null` 表示清空，`0` 是有效零额度，
+未提交字段保持原值。个人预算拒绝未知字段与不合法数值；配置修改与运行时预留使用同一用户锁，
+并记录最小审计。自动化预算只更新自有、同租户定义，不会隐式改变状态或目标。
+
 ## 通用约定
 
 ### 分页规范

@@ -7,7 +7,11 @@ import type {
   DiagnosticsGrant,
   MePermissionKind,
   MePermissions,
+  MeUsage,
   RunDiagnostic,
+  UsageGroup,
+  UsagePeriod,
+  UserBudget,
 } from '@yuanai/types'
 
 import { useAuthStore } from '../stores/auth.store'
@@ -194,28 +198,42 @@ export function useRevokeAll(): UseMutationResult<
  * 读取自己的用量
  * @param period today | month
  */
-export function useMyUsage(period: 'today' | 'month' = 'month') {
+export function useMyUsage(
+  period: UsagePeriod = 'month',
+  groupBy: UsageGroup = 'model',
+  page = 0
+): UseQueryResult<MeUsage, Error> {
   const accessToken = useAuthStore((s) => s.accessToken)
+  const userId = useAuthStore((s) => s.user?.id)
   return useQuery({
-    queryKey: ['me', 'usage', period],
-    queryFn: () => meApi.getMyUsage(period),
-    enabled: Boolean(accessToken),
+    queryKey: ['me', 'usage', userId, period, groupBy, page],
+    queryFn: () => meApi.getMyUsage(period, groupBy, 20, page * 20),
+    enabled: Boolean(accessToken && userId),
+    retry: false,
   })
 }
 
 /** 读取/保存预算设置。 */
-export function useMyBudgets() {
+export function useMyBudgets(): {
+  query: UseQueryResult<UserBudget, Error>
+  save: UseMutationResult<UserBudget, Error, Partial<UserBudget>>
+} {
   const accessToken = useAuthStore((s) => s.accessToken)
+  const userId = useAuthStore((s) => s.user?.id)
   const client = useQueryClient()
   const query = useQuery({
-    queryKey: ['me', 'budgets'],
+    queryKey: ['me', 'budgets', userId],
     queryFn: () => meApi.getMyBudgets(),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && userId),
+    retry: false,
   })
   const save = useMutation({
     mutationFn: (budgets: Parameters<typeof meApi.putMyBudgets>[0]) => meApi.putMyBudgets(budgets),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['me', 'budgets'] })
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['me', 'budgets'] }),
+        client.invalidateQueries({ queryKey: ['me', 'usage'] }),
+      ])
     },
   })
   return { query, save }

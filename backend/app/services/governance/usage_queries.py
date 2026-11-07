@@ -7,10 +7,11 @@ import json
 import shutil
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from redis.exceptions import RedisError
-from sqlalchemy import case, func, select
+from sqlalchemy import Select, String, case, cast, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,7 @@ from app.models.agent_run import AgentModelCall, AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest
 from app.models.assistant import Assistant
 from app.models.automation import Automation
+from app.models.file import File
 from app.models.safety_event import SafetyEvent
 from app.models.tool_runtime import ExecutionNode, ToolExecution, ToolExecutionStatus
 from app.models.user import User
@@ -129,9 +131,9 @@ async def overview(db: AsyncSession, since: datetime) -> dict[str, Any]:
         },
         "activeUsers": int(active_users or 0),
         "tokens": settled[0],
-        "estimatedCostCny": settled[1],
+        "estimatedCostCny": float(settled[1]),
         "reservedTokens": reserved[0],
-        "reservedCostCny": reserved[1],
+        "reservedCostCny": float(reserved[1]),
         "source": "database",
         "failureHotspots": [{"code": code, "count": count} for code, count in failures],
         "safetyEvents": [{"kind": kind, "count": count} for kind, count in safety],
@@ -155,7 +157,7 @@ async def overview(db: AsyncSession, since: datetime) -> dict[str, Any]:
 
 async def _ledger_totals(
     db: AsyncSession, since: datetime, *, settled: bool, user_id: uuid.UUID | None = None
-) -> tuple[int, float]:
+) -> tuple[int, Decimal]:
     """消费与未结算预留分别取独立账本，业务记录删除不改写历史消费。"""
     statement = select(func.sum(AgentModelCall.tokens), func.sum(AgentModelCall.cost_cny)).where(
         AgentModelCall.created_at >= since,
@@ -164,11 +166,13 @@ async def _ledger_totals(
     if user_id is not None:
         statement = statement.where(AgentModelCall.user_id == user_id)
     row = (await db.execute(statement)).one()
-    return int(row[0] or 0), float(row[1] or 0)
+    return int(row[0] or 0), Decimal(row[1] or 0)
 
 
-async def cost_breakdown(db: AsyncSession, since: datetime, group_by: str) -> list[dict[str, Any]]:
-    """按模型/用户/助理/自动化拆分已结算模型账本，缺失历史归属保留未知。"""
+def cost_breakdown_query(
+    since: datetime, group_by: str, *, user: User | None = None
+) -> Select[Any]:
+    """共用已结算账本查询，个人投影只关联同一所有者与租户的资源名称。"""
     column_map = {
         "model": AgentModelCall.model_key,
         "user": AgentModelCall.user_id,
@@ -183,21 +187,37 @@ async def cost_breakdown(db: AsyncSession, since: datetime, group_by: str) -> li
         "automation": Automation.name,
     }.get(group_by, AgentModelCall.model_key)
     statement = select(
-        column, label, func.sum(AgentModelCall.tokens), func.sum(AgentModelCall.cost_cny)
+        cast(column, String).label("key"),
+        label.label("label"),
+        func.sum(AgentModelCall.tokens).label("tokens"),
+        func.sum(AgentModelCall.cost_cny).label("cost_cny"),
     ).select_from(AgentModelCall)
     if group_by == "user":
         statement = statement.outerjoin(User, User.id == AgentModelCall.user_id)
     elif group_by == "assistant":
-        statement = statement.outerjoin(Assistant, Assistant.id == AgentModelCall.assistant_id)
-    elif group_by == "automation":
-        statement = statement.outerjoin(Automation, Automation.id == AgentModelCall.automation_id)
-    rows = (
-        await db.execute(
-            statement.where(
-                AgentModelCall.created_at >= since, AgentModelCall.settled.is_(True)
-            ).group_by(column, label)
+        condition = (Assistant.id == AgentModelCall.assistant_id) & (
+            Assistant.user_id == AgentModelCall.user_id
         )
-    ).all()
+        if user is not None:
+            condition = condition & (Assistant.tenant_id == user.tenant_id)
+        statement = statement.outerjoin(Assistant, condition)
+    elif group_by == "automation":
+        condition = (Automation.id == AgentModelCall.automation_id) & (
+            Automation.user_id == AgentModelCall.user_id
+        )
+        if user is not None:
+            condition = condition & (Automation.tenant_id == user.tenant_id)
+        statement = statement.outerjoin(Automation, condition)
+    if user is not None:
+        statement = statement.where(AgentModelCall.user_id == user.id)
+    return statement.where(
+        AgentModelCall.created_at >= since, AgentModelCall.settled.is_(True)
+    ).group_by(column, label)
+
+
+async def cost_breakdown(db: AsyncSession, since: datetime, group_by: str) -> list[dict[str, Any]]:
+    """后台保持既有数字响应，个人接口由独立 schema 保留十进制金额。"""
+    rows = (await db.execute(cost_breakdown_query(since, group_by))).all()
     return [
         {
             "key": str(row[0]) if row[0] is not None else "unattributed",
@@ -209,27 +229,36 @@ async def cost_breakdown(db: AsyncSession, since: datetime, group_by: str) -> li
     ]
 
 
-async def user_usage(db: AsyncSession, user_id: uuid.UUID, since: datetime) -> dict[str, Any]:
+async def user_usage(db: AsyncSession, user: User, since: datetime) -> dict[str, Any]:
     """用户自己的用量（today/month 两次调用同函数不同 since）。"""
 
     row = (
         await db.execute(
             select(
                 func.count(),
-                func.sum(AgentRun.input_tokens + AgentRun.output_tokens),
-                func.sum(AgentRun.estimated_cost_cny),
-            ).where(AgentRun.user_id == user_id, AgentRun.created_at >= since)
+            ).where(
+                AgentRun.user_id == user.id,
+                AgentRun.tenant_id == user.tenant_id,
+                AgentRun.created_at >= since,
+            )
         )
     ).one()
     tools = (
         await db.execute(
             select(func.count()).where(
-                ToolExecution.user_id == user_id, ToolExecution.created_at >= since
+                ToolExecution.user_id == user.id,
+                ToolExecution.tenant_id == user.tenant_id,
+                ToolExecution.created_at >= since,
             )
         )
     ).scalar_one()
-    settled = await _ledger_totals(db, since, settled=True, user_id=user_id)
-    reserved = await _ledger_totals(db, since, settled=False, user_id=user_id)
+    storage_bytes = await db.scalar(
+        select(func.coalesce(func.sum(File.size_bytes), 0)).where(
+            File.user_id == user.id, File.tenant_id == user.tenant_id
+        )
+    )
+    settled = await _ledger_totals(db, since, settled=True, user_id=user.id)
+    reserved = await _ledger_totals(db, since, settled=False, user_id=user.id)
     return {
         "runs": int(row[0] or 0),
         "tokens": settled[0],
@@ -237,6 +266,7 @@ async def user_usage(db: AsyncSession, user_id: uuid.UUID, since: datetime) -> d
         "reservedTokens": reserved[0],
         "reservedCostCny": reserved[1],
         "toolCalls": int(tools or 0),
+        "storageBytes": int(storage_bytes or 0),
     }
 
 

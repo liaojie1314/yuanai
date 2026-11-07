@@ -99,7 +99,7 @@ async def test_overview_latency_and_cost_use_database_facts(
     assert costs.json()["rows"][0]["label"] == "合成观测"
     await db.delete(runs[0])
     await db.commit()
-    persisted = await usage_queries.user_usage(db, test_user.id, start)
+    persisted = await usage_queries.user_usage(db, test_user, start)
     assert persisted["tokens"] == 20
     assert persisted["costCny"] == 2.5
     assert persisted["reservedCostCny"] == 4

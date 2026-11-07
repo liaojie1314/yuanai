@@ -7,6 +7,8 @@ import type {
   MePermissionKind,
   MePermissions,
   MeUsage,
+  UsageGroup,
+  UsagePeriod,
   UserBudget,
 } from '@yuanai/types'
 
@@ -61,8 +63,15 @@ export async function revokeAll(kind: 'connections' | 'devices'): Promise<{ revo
  * 自己的用量聚合
  * @param period today | month
  */
-export async function getMyUsage(period: 'today' | 'month' = 'month'): Promise<MeUsage> {
-  const { data } = await apiClient.get<MeUsage>('/me/usage', { params: { period } })
+export async function getMyUsage(
+  period: UsagePeriod = 'month',
+  groupBy: UsageGroup = 'model',
+  limit = 20,
+  offset = 0
+): Promise<MeUsage> {
+  const { data } = await apiClient.get<MeUsage>('/me/usage', {
+    params: { period, group_by: groupBy, limit, offset },
+  })
   return data
 }
 
@@ -74,7 +83,7 @@ export async function getMyBudgets(): Promise<UserBudget> {
 
 /**
  * 更新预算上限
- * @param budgets 空 = 不限；只更新给出的维度
+ * @param budgets null 清空、0 保留；只更新给出的维度，金额不转为浮点数
  */
 export async function putMyBudgets(budgets: Partial<UserBudget>): Promise<UserBudget> {
   const { data } = await apiClient.put<UserBudget>('/me/budgets', budgets)

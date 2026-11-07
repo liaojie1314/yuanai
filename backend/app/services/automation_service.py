@@ -29,7 +29,7 @@ from app.schemas.automation import AutomationCreateRequest, AutomationUpdateRequ
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
-from app.services.governance import model_registry_service
+from app.services.governance import audit_service, budget_service, model_registry_service
 from app.services.push_service import send_to_user
 
 
@@ -260,8 +260,18 @@ async def update_automation(
 ) -> Automation:
     """更新自动化定义并支持暂停或恢复。"""
 
-    automation = await get_automation(automation_id, user_id=user_id, db=db)
     changes = request.model_dump(exclude_unset=True)
+    budget_fields = changes.keys() & {
+        "budget_per_run_cny",
+        "budget_daily_cny",
+        "budget_monthly_cny",
+    }
+    if budget_fields:
+        await budget_service.lock_user_budget(db, user_id)
+    automation = await get_automation(automation_id, user_id=user_id, db=db)
+    user = await db.get(User, user_id)
+    if user is None or automation.tenant_id != user.tenant_id:
+        raise AutomationNotFoundError()
     requested_status = changes.get("status")
     if (
         requested_status is AutomationStatus.active
@@ -270,6 +280,16 @@ async def update_automation(
         raise AutomationStateError("AUTOMATION_COMPLETED")
     for field, value in changes.items():
         setattr(automation, field, value)
+    if budget_fields:
+        await audit_service.record(
+            db,
+            action="automation.budget.update",
+            actor=user,
+            resource_type="automation",
+            resource_id=str(automation.id),
+            outcome="success",
+            detail={"fields": sorted(budget_fields)},
+        )
     await db.commit()
     return await get_automation(automation_id, user_id=user_id, db=db)
 
