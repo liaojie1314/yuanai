@@ -153,6 +153,26 @@ pnpm node:sweeper           # 把心跳过期的执行节点置为 offline
 
 调记忆相关功能时，`agent:worker` 与 `memory:worker` 必须同时在跑，缺一个链路就断。
 
+### 隔离灾备演练
+
+使用已安装的后端依赖与本机 Docker，提前准备 `scripts/dr/drill.py` 中指定的精确版本及
+digest 镜像。演练命令不会拉取镜像，也不接受现有数据库、Redis 或对象存储作为目标。
+
+```bash
+pnpm test:dr                            # 隔离与清理护栏测试
+pnpm dr:drill                           # 四项演练
+pnpm dr:drill --only pitr               # PostgreSQL 时间点恢复
+pnpm dr:drill --only redis-loss         # Redis 丢失后的队列恢复
+pnpm dr:drill --only object-versions    # 对象版本恢复
+pnpm dr:drill --only audit              # 审计归档恢复、续写和不可变约束
+```
+
+命令创建仅绑定环回地址的专属容器，在新数据库执行当前迁移并写入合成数据。
+PITR 的 WAL 归档只在演练实例开启，无需改动日常 Compose 数据库。结束时按本轮随机名称
+及标签核对后清理资源；任何检查或清理失败都会返回非零。`PG_CONTAINER` 等旧外部目标
+参数会被拒绝，避免把灾难注入业务实例。
+结果写入 `.codex/dr-drills/<运行标识>/report.json`，最新可分享结果见[灾备演练记录](dr-drills.md)。
+
 ### 启动移动端
 
 保持基础设施与后端运行，另开终端：

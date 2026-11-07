@@ -88,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+        image: pgvector/pgvector:0.8.6-pg16-bookworm@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_DB: yuanai_test
           POSTGRES_USER: yuanai
@@ -101,7 +101,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7.4.9-alpine
+        image: redis:7.4.9-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
         ports:
           - 6379:6379
         options: >-
@@ -133,6 +133,11 @@ jobs:
       - name: Mypy
         working-directory: backend
         run: uv run mypy app/
+      - name: Disaster recovery script safety
+        working-directory: backend
+        run: |
+          uv run ruff check --config pyproject.toml ../scripts/dr
+          uv run pytest ../scripts/dr/test_drill.py -q
       - name: Unit tests
         working-directory: backend
         run: uv run pytest tests/unit -x -q
