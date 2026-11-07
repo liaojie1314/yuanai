@@ -961,6 +961,8 @@ class AgentCoordinator:
                         return self._failure(run, code, error.code.value, error)
                     if execution is not None and db is not None:
                         await self._tool_runtime.complete_success(execution, output=output, db=db)
+                        if execution.artifact_ids and execution.result_json is not None:
+                            output = execution.result_json
                 self._end_step(run, AgentStepStatus.succeeded)
                 if db is not None:
                     await db.commit()

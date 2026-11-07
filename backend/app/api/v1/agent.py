@@ -45,7 +45,7 @@ from app.services.agent.queue import AgentQueue
 from app.services.assistant_service import ensure_default_assistant
 from app.services.governance import audit_service, model_registry_service
 from app.services.secret_store import TenantSecretStore
-from app.services.tool_runtime_service import ToolRuntimeService
+from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
 from app.tools.builtin import build_phase6_registry
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -397,6 +397,8 @@ async def decide_approval(
     except ApprovalAlreadyDecidedError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except ApprovalError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ToolRuntimeError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     await db.commit()
     if run is not None and run.status is AgentRunStatus.queued:

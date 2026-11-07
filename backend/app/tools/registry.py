@@ -57,6 +57,19 @@ def _validate_schema(value: object, schema: Mapping[str, object]) -> None:
     """验证工具使用到的有限 JSON Schema 子集。"""
 
     expected_type = schema.get("type")
+    if isinstance(expected_type, list):
+        supported = {"object", "array", "string", "integer", "number", "boolean"}
+        if not expected_type or any(
+            not isinstance(kind, str) or kind not in supported for kind in expected_type
+        ):
+            raise _schema_error()
+        for kind in expected_type:
+            try:
+                _validate_schema(value, {**schema, "type": kind})
+            except ToolValidationError:
+                continue
+            return
+        raise _schema_error()
     if expected_type == "object":
         if not isinstance(value, Mapping):
             raise _schema_error()
@@ -156,6 +169,10 @@ class ToolRegistry:
         """返回按名称稳定排序的工具描述副本。"""
 
         return [self._specs[name] for name in sorted(self._specs)]
+
+    def matches_registration(self, spec: ToolSpec, handler: ToolHandler) -> bool:
+        """确认描述和处理器都来自指定注册，防止同名工具冒用资源权限。"""
+        return self._specs.get(spec.name) == spec and self._handlers.get(spec.name) is handler
 
     def validate_arguments(self, name: str, arguments: ToolArguments) -> dict[str, object]:
         """校验工具参数并返回普通字典，供审计和执行共用。"""

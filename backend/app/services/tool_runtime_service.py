@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
+from app.models.file import File
 from app.models.tool_runtime import (
     Artifact,
     ArtifactKind,
@@ -62,6 +63,8 @@ from app.services.tools.web_security import (
     validate_public_url,
 )
 from app.tools.builtin import build_phase6_registry
+from app.tools.builtin.content_generation import PHASE6_WAVE2_BUILTINS
+from app.tools.builtin.phase6 import PHASE6_BUILTINS
 from app.tools.contracts import (
     ArtifactRef,
     Citation,
@@ -505,12 +508,6 @@ class ToolRuntimeService:
             spec = self.registry.get_spec(tool_name)
         except ToolRegistrationError as error:
             raise ToolRuntimeError("TOOL_NOT_FOUND") from error
-        await self._validate_manual_connection(
-            user_id=user_id,
-            connection_id=connection_id,
-            required_scopes=spec.required_scopes,
-            db=db,
-        )
         execution = await self.create_execution(
             user_id=user_id,
             tenant_id=tenant_id,
@@ -549,32 +546,70 @@ class ToolRuntimeService:
         await db.refresh(execution)
         return execution
 
-    async def _validate_manual_connection(
+    async def _validate_tool_authorization(
         self,
         *,
-        user_id: uuid.UUID,
+        user: User,
+        spec: ToolSpec,
+        arguments: dict[str, object],
+        execution_location: str,
         connection_id: uuid.UUID | None,
-        required_scopes: set[str],
         db: AsyncSession,
     ) -> None:
-        """校验手动执行使用的当前租户连接及其 scope。"""
+        """回读连接状态，并只从平台资源归属证明内建工具的资源权限。"""
 
-        if connection_id is None:
-            if required_scopes:
-                raise ToolRuntimeError("TOOL_CONNECTION_SCOPE_REQUIRED")
-            return
-        connection = await db.scalar(
-            select(ToolConnection).where(
-                ToolConnection.id == connection_id,
-                ToolConnection.user_id == user_id,
-                ToolConnection.status == ToolConnectionStatus.active,
+        readers = {"files_read", "image_ocr"}
+        writers = {"files_write", "docx_write", "xlsx_write", "pptx_write"}
+        platform_tool = spec.name in readers | writers
+        if (
+            connection_id is not None or spec.required_scopes or platform_tool
+        ) and not user.is_active:
+            raise ToolRuntimeError("TOOL_USER_INACTIVE")
+        if connection_id is not None:
+            connection = await db.scalar(
+                select(ToolConnection)
+                .where(
+                    ToolConnection.id == connection_id,
+                    ToolConnection.user_id == user.id,
+                    ToolConnection.status == ToolConnectionStatus.active,
+                )
+                .execution_options(populate_existing=True)
             )
+            if connection is None:
+                raise ToolRuntimeError("TOOL_CONNECTION_NOT_AUTHORIZED")
+        if not spec.required_scopes and not platform_tool:
+            return
+        registration = next(
+            (
+                (builtin, handler)
+                for builtin, handler in (*PHASE6_BUILTINS, *PHASE6_WAVE2_BUILTINS)
+                if builtin.name == spec.name and builtin.name in readers | writers
+            ),
+            None,
         )
-        if connection is None:
-            raise ToolRuntimeError("TOOL_CONNECTION_NOT_AUTHORIZED")
-        missing_scopes = required_scopes - set(connection.scopes or [])
-        if missing_scopes:
-            raise ToolRuntimeError("TOOL_CONNECTION_SCOPE_MISSING")
+        if (
+            registration is None
+            or execution_location != "cloud"
+            or spec != registration[0]
+            or not self.registry.matches_registration(*registration)
+            or spec.required_scopes
+            != ({"files.read"} if spec.name in readers else {"workspace.write"})
+        ):
+            raise ToolRuntimeError("TOOL_SCOPE_UNVERIFIED")
+        if spec.name in readers:
+            try:
+                file_id = uuid.UUID(str(arguments.get("file_id")))
+            except ValueError as error:
+                raise ToolRuntimeError("TOOL_RESOURCE_NOT_AUTHORIZED") from error
+            owned_file = await db.scalar(
+                select(File.id).where(
+                    File.id == file_id,
+                    File.user_id == user.id,
+                    File.tenant_id == user.tenant_id,
+                )
+            )
+            if owned_file is None:
+                raise ToolRuntimeError("TOOL_RESOURCE_NOT_AUTHORIZED")
 
     async def resume_approved_execution(
         self,
@@ -1116,6 +1151,7 @@ class ToolRuntimeService:
                 arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
                 execution_location="mcp_remote",
                 run_id=execution.run_id,
+                connection_id=connection.id if connection is not None else None,
                 versions=execution.policy_version_ids,
                 spec=mcp_spec,
             )
@@ -1142,6 +1178,7 @@ class ToolRuntimeService:
                 arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
                 execution_location="mcp_remote",
                 run_id=run_id,
+                connection_id=connection.id if connection is not None else None,
                 spec=mcp_spec,
                 use_current_policy=True,
             )
@@ -1193,6 +1230,7 @@ class ToolRuntimeService:
             arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
             execution_location="mcp_remote",
             run_id=execution.run_id,
+            connection_id=connection.id if connection is not None else None,
             versions=execution.policy_version_ids,
             spec=mcp_spec,
         )
@@ -1396,12 +1434,13 @@ class ToolRuntimeService:
         execution_location: str,
         run_id: uuid.UUID | None = None,
         node_id: uuid.UUID | None = None,
+        connection_id: uuid.UUID | None = None,
         versions: dict[str, int] | None = None,
         spec: ToolSpec | None = None,
         use_current_policy: bool = False,
     ) -> policy_service.EffectivePolicy:
         """统一拒绝开关与不可审批的策略禁令，覆盖手动、恢复及节点投递。"""
-        user = await db.get(User, user_id)
+        user = await db.get(User, user_id, populate_existing=True)
         if user is None or user.tenant_id != tenant_id:
             raise ToolRuntimeError("TOOL_TENANT_MISMATCH")
         client_version: str | None = None
@@ -1469,6 +1508,27 @@ class ToolRuntimeService:
             )
             raise ToolRuntimeError(str(error)) from error
         spec = spec or self.registry.get_spec(tool_name)
+        try:
+            if spec.name != tool_name:
+                raise ToolRuntimeError("TOOL_SCOPE_UNVERIFIED")
+            await self._validate_tool_authorization(
+                user=user,
+                spec=spec,
+                arguments=arguments,
+                execution_location=execution_location,
+                connection_id=connection_id,
+                db=db,
+            )
+        except ToolRuntimeError as error:
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=str(error),
+            )
+            raise
         allowed, code = policy_service.tool_decision(spec, policy, arguments, execution_location)
         if not allowed and code != "TOOL_APPROVAL_REQUIRED":
             await flag_service.record_denial(
@@ -1538,6 +1598,7 @@ class ToolRuntimeService:
             execution_location=execution_location,
             run_id=run_id,
             node_id=node_id,
+            connection_id=connection_id,
             use_current_policy=use_current_policy,
         )
         if (
@@ -1574,7 +1635,14 @@ class ToolRuntimeService:
             if existing is not None:
                 if existing.arguments_hash != argument_hash:
                     raise ToolRuntimeError("TOOL_IDEMPOTENCY_CONFLICT")
-                if existing.node_id != node_id or existing.execution_location != execution_location:
+                if (
+                    existing.node_id != node_id
+                    or existing.execution_location != execution_location
+                    or existing.connection_id != connection_id
+                    or existing.tenant_id != tenant_id
+                    or existing.tool_name != tool_name
+                    or existing.tool_version != spec.version
+                ):
                     raise ToolRuntimeError("TOOL_IDEMPOTENCY_CONFLICT")
                 return existing
         execution = ToolExecution(
@@ -1637,6 +1705,7 @@ class ToolRuntimeService:
             execution_location=execution.execution_location,
             run_id=execution.run_id,
             node_id=execution.node_id,
+            connection_id=execution.connection_id,
             versions=execution.policy_version_ids,
         )
         started_at = datetime.now(UTC)
@@ -1676,6 +1745,7 @@ class ToolRuntimeService:
             execution_location=execution.execution_location,
             run_id=execution.run_id,
             node_id=execution.node_id,
+            connection_id=execution.connection_id,
             versions=execution.policy_version_ids,
         )
         self.registry.validate_arguments(execution.tool_name, arguments)
@@ -2111,6 +2181,7 @@ class ToolRuntimeService:
                         execution_location=execution.execution_location,
                         run_id=execution.run_id,
                         node_id=node.id,
+                        connection_id=execution.connection_id,
                         versions=execution.policy_version_ids,
                     )
                 except ToolRuntimeError as error:

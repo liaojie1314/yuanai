@@ -1382,6 +1382,21 @@ signature = HMAC-SHA256(secret, f"{timestamp}.{raw_body}").hexdigest()
 当前协议未提供字节量，`localMemoryBytes` 返回 `null`；未绑定节点的历史记忆另行计数。
 清除严格绑定记忆所属节点，收到成功删除回包后才移除云端索引；离线或失败保留索引和失败进度。
 
+## 工具执行的授权来源
+
+工具执行请求可携带 `connectionId`；创建、开始执行及审批恢复均重新检查关联连接的所有者、
+租户与当前状态，撤销后不能继续使用。连接中的 `scopes`、`metadata` 只表示声明，不能证明
+第三方实际授予了对应权限；没有可信验证来源的外部 scope 会被拒绝。
+
+内置 `files_read`、`image_ocr` 的 `files.read` 依据当前文件的用户/租户归属；
+`files_write`、`docx_write`、`xlsx_write`、`pptx_write` 的 `workspace.write` 只允许向
+本人托管工作区创建产物。注册的完整工具契约与处理函数必须匹配，名称或 schema 相同不能冒用
+内置权限。文件、连接或身份在审批等待期间失效时，恢复执行仍会拒绝。
+
+输出同时受 Registry 与每个工具声明的限额约束；普通工具通常为 32 KiB，OCR 保持已声明的
+48 KiB，三种 Office 文档为 2 MiB。二进制文档保存为 Artifact 后，后续模型只接收引用和摘要，
+不再接收完整 base64。
+
 ## 通用约定
 
 ### 分页规范

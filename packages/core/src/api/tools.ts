@@ -33,6 +33,7 @@ export interface ToolExecuteInput {
   idempotencyKey?: string
   runId?: string
   nodeId?: string
+  connectionId?: string
 }
 
 /** 创建桌面节点配对挑战的请求参数。 */

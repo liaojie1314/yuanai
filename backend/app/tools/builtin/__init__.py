@@ -1,7 +1,7 @@
 """三个无副作用内置工具。"""
 
 from app.tools.builtin.calculate import CALCULATE_SPEC, calculate
-from app.tools.builtin.content_generation import PHASE6_WAVE2_BUILTINS
+from app.tools.builtin.content_generation import MAX_DOCUMENT_OUTPUT_BYTES, PHASE6_WAVE2_BUILTINS
 from app.tools.builtin.current_time import CURRENT_TIME_SPEC, get_current_time
 from app.tools.builtin.desktop import DESKTOP_BUILTINS
 from app.tools.builtin.file_metadata import (
@@ -12,10 +12,10 @@ from app.tools.builtin.phase6 import PHASE6_BUILTINS
 from app.tools.registry import ToolRegistry
 
 
-def build_builtin_registry() -> ToolRegistry:
+def build_builtin_registry(*, max_output_bytes: int = 32 * 1024) -> ToolRegistry:
     """构造可供 Agent 使用的基础工具注册表。"""
 
-    registry = ToolRegistry()
+    registry = ToolRegistry(max_output_bytes=max_output_bytes)
     registry.register(CALCULATE_SPEC, calculate)
     registry.register(CURRENT_TIME_SPEC, get_current_time)
     registry.register(FILE_METADATA_SPEC, inspect_uploaded_file_metadata)
@@ -25,7 +25,7 @@ def build_builtin_registry() -> ToolRegistry:
 def build_phase6_registry() -> ToolRegistry:
     """构造包含基础与受控云端工具的注册表。"""
 
-    registry = build_builtin_registry()
+    registry = build_builtin_registry(max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES)
     for spec, handler in PHASE6_BUILTINS:
         registry.register(spec, handler)
     for spec, handler in PHASE6_WAVE2_BUILTINS:

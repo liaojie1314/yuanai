@@ -38,6 +38,8 @@ MAX_OCR_CHARS = 20_000
 MAX_DOCUMENT_BLOCKS = 500
 # 单个单元格/段落/幻灯片标题的字符上限
 MAX_BLOCK_CHARS = 5_000
+# 文档字节会先编码为有界传输载荷，再由 Runtime 转成 Artifact 引用。
+MAX_DOCUMENT_OUTPUT_BYTES = 2 * 1024 * 1024
 # 文件名会被当作 Artifact 名称使用，只接受单一路径片段
 _UNSAFE_NAME_PATTERN = re.compile(r"[/\\\x00]")
 
@@ -108,6 +110,7 @@ _DOCX_WRITE_SPEC = ToolSpec(
     data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "docx"},
 )
@@ -153,6 +156,7 @@ _XLSX_WRITE_SPEC = ToolSpec(
     data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "xlsx"},
 )
@@ -193,6 +197,7 @@ _PPTX_WRITE_SPEC = ToolSpec(
     data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "pptx"},
 )

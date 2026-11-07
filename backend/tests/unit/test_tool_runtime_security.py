@@ -132,31 +132,29 @@ async def test_manual_execution_without_connection_rejects_required_scope(
 
     service = ToolRuntimeService(_scoped_registry())
 
-    with pytest.raises(ToolRuntimeError, match="TOOL_CONNECTION_SCOPE_REQUIRED"):
+    with pytest.raises(ToolRuntimeError, match="TOOL_SCOPE_UNVERIFIED"):
         await _create_scoped_execution(
             service, db, user_id=test_user.id, tenant_id=test_user.tenant_id
         )
 
 
 @pytest.mark.asyncio
-async def test_manual_execution_allows_required_scope_from_active_connection(
+async def test_manual_execution_rejects_unverified_scope_from_active_connection(
     db: AsyncSession, test_user
 ) -> None:
-    """有效连接具备全部所需 scope 时允许手动执行。"""
+    """活动连接自报的 scope 不能成为第三方授权证明。"""
 
     connection = await _add_connection(db, user_id=test_user.id, scopes=["account.read"])
     service = ToolRuntimeService(_scoped_registry())
 
-    execution = await _create_scoped_execution(
-        service,
-        db,
-        user_id=test_user.id,
-        tenant_id=test_user.tenant_id,
-        connection_id=connection.id,
-    )
-
-    assert execution.status is ToolExecutionStatus.succeeded
-    assert execution.connection_id == connection.id
+    with pytest.raises(ToolRuntimeError, match="TOOL_SCOPE_UNVERIFIED"):
+        await _create_scoped_execution(
+            service,
+            db,
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            connection_id=connection.id,
+        )
 
 
 @pytest.mark.asyncio

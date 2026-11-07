@@ -140,6 +140,7 @@ async def create_tool_execution(
             db=db,
             run_id=req.run_id,
             node_id=req.node_id,
+            connection_id=req.connection_id,
             idempotency_key=req.idempotency_key,
         )
     except ToolRuntimeError as error:
