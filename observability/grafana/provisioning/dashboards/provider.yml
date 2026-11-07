@@ -1,11 +1,10 @@
-# Grafana 仪表盘 provisioning：从 observability/grafana/dashboards/ 加载 JSON（Phase 8）
+# Grafana 从本地配置目录加载仪表盘。
 apiVersion: 1
 
 providers:
   - name: yuanai
     orgId: 1
     folder: yuanai
-    folderUid: yuanai
     type: file
     disableDeletion: true
     updateIntervalSeconds: 60

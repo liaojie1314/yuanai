@@ -26,6 +26,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.observability.tracing import current_trace_context
 
 if TYPE_CHECKING:
     from app.models.approval import ApprovalRequest
@@ -106,6 +107,10 @@ class AgentRun(Base):
     model: Mapped[str] = mapped_column(String(100), nullable=False)
     # 用户请求的模型；实际路由模型可能因回退而不同
     requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # 仅存 W3C 链路标识，供审批和队列重建续链；不属于用户 API 或导出合同。
+    trace_context: Mapped[str | None] = mapped_column(
+        String(55), nullable=True, default=current_trace_context
+    )
     # Run 启动时固定的策略版本（{scope: policy_version_id}）
     policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     model_route_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)

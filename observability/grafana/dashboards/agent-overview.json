@@ -2,30 +2,47 @@
   "title": "Agent 运行概览",
   "uid": "yuanai-agent-overview",
   "schemaVersion": 39,
-  "time": { "from": "now-3h", "to": "now" },
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
   "refresh": "30s",
   "panels": [
     {
       "id": 1,
       "title": "Run 速率（按状态）",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
       "targets": [
         {
           "expr": "sum by (status) (rate(agent_runs_total[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 2,
       "title": "Run 成功率",
       "type": "stat",
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
       "targets": [
         {
-          "expr": "sum(rate(agent_runs_total{status=\"succeeded\"}[5m])) / sum(rate(agent_runs_total[5m]))",
+          "expr": "sum(rate(agent_runs_total{status=\"succeeded\"}[5m])) / sum(rate(agent_runs_total{status=~\"succeeded|failed|cancelled\"}[5m]))",
           "refId": "A"
         }
       ],
@@ -35,19 +52,37 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "red", "value": null },
-              { "color": "yellow", "value": 0.9 },
-              { "color": "green", "value": 0.98 }
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.9
+              },
+              {
+                "color": "green",
+                "value": 0.98
+              }
             ]
           }
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
       }
     },
     {
       "id": 3,
       "title": "Run 时长 P50 / P95（秒）",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.5, sum by (le) (rate(agent_run_duration_seconds_bucket[5m])))",
@@ -59,70 +94,119 @@
           "legendFormat": "P95",
           "refId": "B"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 4,
       "title": "工具调用（按状态）",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
       "targets": [
         {
           "expr": "sum by (status) (rate(agent_tool_calls_total[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 5,
       "title": "审批等待 P95（秒）",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 8 },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 8
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_approval_wait_seconds_bucket[5m])))",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 6,
       "title": "Run 崩溃自动恢复次数",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 8 },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 8
+      },
       "targets": [
         {
           "expr": "sum by (reason) (rate(agent_recovery_total[10m]))",
           "legendFormat": "{{reason}}",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 7,
       "title": "Token 消耗（输入/输出）",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
       "targets": [
         {
           "expr": "sum by (direction) (rate(agent_tokens_total[5m]))",
           "legendFormat": "{{direction}}",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     },
     {
       "id": 8,
       "title": "每 Run Step 数 P95",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_steps_per_run_bucket[5m])))",
           "refId": "A"
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      }
     }
   ]
 }

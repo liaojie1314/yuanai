@@ -1,4 +1,4 @@
-"""进程内 Prometheus 文本格式指标，以及 Phase 5 §14 规定的 8 个 Agent 具名指标。
+"""进程内 Prometheus 文本指标与共享 OTel 业务埋点。
 
 只实现 counter 与 histogram 两种类型：8 个指标全部可由这两种表达，因此不引入
 prometheus-client 依赖。指标存在进程内存中，多进程部署（API + 四个 worker）下
@@ -15,6 +15,8 @@ import bisect
 import threading
 from typing import Final
 
+from opentelemetry import metrics as otel_metrics
+
 # ponytail: 一把全局锁护住所有指标写入；每次写入都是 O(1) 字典操作，真成瓶颈再按指标拆锁。
 _LOCK: Final[threading.Lock] = threading.Lock()
 _REGISTRY: Final[list[_Metric]] = []
@@ -30,6 +32,9 @@ DURATION_BUCKETS: Final[tuple[float, ...]] = (
     60.0,
     120.0,
     300.0,
+    600.0,
+    1200.0,
+    3600.0,
 )
 STEP_BUCKETS: Final[tuple[float, ...]] = (1.0, 2.0, 4.0, 8.0, 12.0, 20.0, 40.0)
 
@@ -85,6 +90,9 @@ class Counter(_Metric):
     def __init__(self, name: str, documentation: str, labelnames: tuple[str, ...] = ()) -> None:
         super().__init__(name, documentation, labelnames)
         self._values: dict[tuple[str, ...], float] = {}
+        self._otel_counter = otel_metrics.get_meter("yuanai.runtime").create_counter(
+            name, description=documentation
+        )
 
     def inc(self, amount: float = 1.0, **labels: str) -> None:
         """按标签累加计数；负增量会破坏 counter 语义，直接拒绝。"""
@@ -94,6 +102,7 @@ class Counter(_Metric):
         key = self._key(labels)
         with _LOCK:
             self._values[key] = self._values.get(key, 0.0) + amount
+        self._otel_counter.add(amount, labels)
 
     def render(self) -> list[str]:
         """渲染 HELP / TYPE 与各标签组合的当前计数。"""
@@ -125,6 +134,9 @@ class Histogram(_Metric):
         # 每个标签组合一个计数数组，长度为桶数 + 1，最后一格是 +Inf
         self._counts: dict[tuple[str, ...], list[int]] = {}
         self._sums: dict[tuple[str, ...], float] = {}
+        self._otel_histogram = otel_metrics.get_meter("yuanai.runtime").create_histogram(
+            name, description=documentation, explicit_bucket_boundaries_advisory=buckets
+        )
 
     def observe(self, value: float, **labels: str) -> None:
         """记录一次观测值。"""
@@ -136,6 +148,7 @@ class Histogram(_Metric):
             counts = self._counts.setdefault(key, [0] * (len(self._buckets) + 1))
             counts[index] += 1
             self._sums[key] = self._sums.get(key, 0.0) + value
+        self._otel_histogram.record(value, labels)
 
     def render(self) -> list[str]:
         """渲染 HELP / TYPE 与累计桶、总和、总次数。"""
@@ -167,7 +180,7 @@ def render_metrics() -> str:
     return "\n".join(lines) + "\n"
 
 
-# ── Phase 5 §14 规定的 8 个 Agent 运行时指标 ──────────────────────────────
+# ── Agent 运行时指标 ──────────────────────────────
 AGENT_RUNS_TOTAL: Final = Counter(
     "agent_runs_total", "Agent Run 片段的终态计数", ("status", "model")
 )
@@ -191,7 +204,7 @@ AGENT_ESTIMATED_COST_USD: Final = Counter(
     "agent_estimated_cost_usd", "Agent Run 的估算成本（美元）", ("model",)
 )
 
-# ── Phase 8 §10.3 治理指标 ────────────────────────────────────────────────
+# ── 治理指标 ────────────────────────────────────────────────
 GOV_REDACTION_DROPPED_TOTAL: Final = Counter(
     "gov_redaction_dropped_total", "Trace attribute 白名单外被丢弃的键计数", ("key",)
 )

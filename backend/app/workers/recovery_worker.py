@@ -19,6 +19,7 @@ from app.core.metrics import AGENT_RECOVERY_TOTAL
 from app.core.redis import redis_client
 from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.safety_event import SafetySeverity
+from app.observability import tracing
 from app.services.agent.errors import AgentErrorCode
 from app.services.agent.queue import AgentQueue
 from app.services.agent.state_machine import RunStateMachine
@@ -108,7 +109,7 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
             except budget_service.BudgetExceededError:
                 return False
             run.status = AgentRunStatus.queued
-    await AgentQueue(redis_client).enqueue(tenant_id, run_id)
+    await AgentQueue(redis_client).enqueue(tenant_id, run_id, trace_context=run.trace_context)
     return True
 
 
@@ -183,7 +184,7 @@ async def _requeue_run(tenant_id: uuid.UUID, run_id: uuid.UUID) -> None:
             if run.status is AgentRunStatus.running:
                 machine = RunStateMachine(run.status)
                 run.status = machine.recover()
-    await AgentQueue(redis_client).enqueue(tenant_id, run_id)
+    await AgentQueue(redis_client).enqueue(tenant_id, run_id, trace_context=run.trace_context)
 
 
 class RecoveryWorker:
@@ -268,10 +269,14 @@ async def main() -> None:
 
     from app.services.governance.heartbeat import start_heartbeat
 
+    tracing.setup(service_name="yuanai-recovery-worker")
     await start_heartbeat("recovery_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
-    await RecoveryWorker(AgentQueue(redis_client)).run(stop_event)
+    try:
+        await RecoveryWorker(AgentQueue(redis_client)).run(stop_event)
+    finally:
+        tracing.flush()
 
 
 if __name__ == "__main__":

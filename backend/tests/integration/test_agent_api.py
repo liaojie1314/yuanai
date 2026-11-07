@@ -73,7 +73,9 @@ async def test_run_enqueue_timeout_is_bounded_to_500ms(
     class SlowQueue:
         """模拟 Redis 入队阻塞，但保留 API 的超时包装。"""
 
-        async def enqueue(self, _user_id: uuid.UUID, _run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, _run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             await asyncio.sleep(1)
 
     monkeypatch.setattr(agent_api, "AgentQueue", SlowQueue)
@@ -96,7 +98,9 @@ async def test_run_is_committed_before_enqueue(
     observed: list[uuid.UUID] = []
 
     class ObservingQueue:
-        async def enqueue(self, _user_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             persisted = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
             assert persisted is not None
             observed.append(run_id)
@@ -122,7 +126,9 @@ async def test_concurrent_idempotent_run_creation_returns_one_run(
     assistant = await _assistant(db, test_user)
 
     class NoopQueue:
-        async def enqueue(self, _user_id: uuid.UUID, _run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, _run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             return
 
     monkeypatch.setattr(agent_api, "AgentQueue", NoopQueue)

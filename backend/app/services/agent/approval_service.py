@@ -8,6 +8,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from opentelemetry import trace
+from opentelemetry.trace import Link
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,7 @@ from app.core.metrics import AGENT_APPROVAL_WAIT_SECONDS
 from app.models.agent_run import AgentRun, AgentRunStatus, AgentStep, AgentStepKind, AgentStepStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
+from app.observability.tracing import SPAN_APPROVAL_WAIT, extract_queue_context
 from app.services.governance import audit_service
 
 
@@ -416,6 +419,21 @@ class ApprovalService:
             raise ApprovalError("审批请求尚未形成可执行决定")
         if db is not None:
             await db.flush()
+        if request.created_at is not None and request.decided_at is not None:
+            current = trace.get_current_span().get_span_context()
+            waiting = trace.get_tracer(__name__).start_span(
+                SPAN_APPROVAL_WAIT,
+                context=extract_queue_context(run.trace_context),
+                links=[Link(current)] if current.is_valid else [],
+                start_time=int(request.created_at.timestamp() * 1_000_000_000),
+                attributes={
+                    "run_id": str(run.id),
+                    "approval_id": str(request.id),
+                    "tool": request.tool_name,
+                    "status": request.status.value,
+                },
+            )
+            waiting.end(end_time=int(request.decided_at.timestamp() * 1_000_000_000))
         return run
 
     async def submit_input(

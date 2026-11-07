@@ -11,7 +11,7 @@ from typing import Protocol, cast
 from redis.exceptions import RedisError
 
 from app.core.redis import redis_client
-from app.observability.tracing import current_trace_context
+from app.observability.tracing import current_trace_context, validate_trace_context
 
 LEASE_TTL_SECONDS = 60
 LEASE_RENEW_INTERVAL_SECONDS = 20
@@ -142,7 +142,9 @@ class AgentQueue:
 
         return f"agent:events:{_identifier(tenant_id)}:{_identifier(run_id)}"
 
-    async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    async def enqueue(
+        self, tenant_id: uuid.UUID, run_id: uuid.UUID, *, trace_context: str | None = None
+    ) -> bool:
         """幂等地将 Run 放入队列，返回是否真的新增了队列项。"""
 
         pending_key = self.pending_key(tenant_id, run_id)
@@ -156,7 +158,7 @@ class AgentQueue:
             QueueItem(
                 tenant_id=tenant_id,
                 run_id=run_id,
-                trace_context=current_trace_context(),
+                trace_context=validate_trace_context(trace_context) or current_trace_context(),
                 enqueued_at=datetime.now(UTC).isoformat(),
             )
         )
@@ -259,8 +261,9 @@ class AgentQueue:
             "tenant_id": _identifier(item.tenant_id),
             "run_id": _identifier(item.run_id),
         }
-        if item.trace_context is not None:
-            payload["trace_context"] = item.trace_context
+        trace_context = validate_trace_context(item.trace_context)
+        if trace_context is not None:
+            payload["trace_context"] = trace_context
         if item.enqueued_at is not None:
             payload["enqueued_at"] = item.enqueued_at
         return json.dumps(payload, separators=(",", ":"))
@@ -275,7 +278,9 @@ class AgentQueue:
             return QueueItem(
                 tenant_id=uuid.UUID(str(data["tenant_id"])),
                 run_id=uuid.UUID(str(data["run_id"])),
-                trace_context=str(trace_context) if trace_context is not None else None,
+                trace_context=validate_trace_context(trace_context)
+                if isinstance(trace_context, str)
+                else None,
                 enqueued_at=str(data["enqueued_at"]) if data.get("enqueued_at") else None,
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:

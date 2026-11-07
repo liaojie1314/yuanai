@@ -67,16 +67,6 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # 本次 lifespan 并不拥有它们，关闭阶段 await close() 会报 "Event loop is closed"。
     # 已关闭的循环上无法再关它的 socket，只能丢弃引用，交给 GC。
     _AI_CLIENTS.clear()
-    # 可观测性初始化：无 OTLP 端点 / Sentry DSN 时均为 no-op，主链路零影响。
-    provider = tracing.setup()
-    if provider is not None:
-        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-
-        FastAPIInstrumentor.instrument_app(_app, tracer_provider=provider)
-    if settings.sentry_dsn:
-        import sentry_sdk
-
-        sentry_sdk.init(dsn=settings.sentry_dsn)
     if hasattr(storage, "ensure_bucket"):
         try:
             await storage.ensure_bucket()
@@ -100,6 +90,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await client.close()
         _AI_CLIENTS.clear()
         await engine.dispose()
+        tracing.flush()
 
 
 app = FastAPI(
@@ -208,3 +199,6 @@ async def metrics() -> str:
     """
 
     return render_metrics()
+
+
+tracing.setup_app(app)

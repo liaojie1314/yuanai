@@ -166,7 +166,7 @@ async def create_run(
             )
         )
         if existing is not None:
-            await _enqueue_run(current_user.id, existing.id)
+            await _enqueue_run(current_user.id, existing.id, existing.trace_context)
             return existing
     requested_model = req.model or assistant.default_model
     run = AgentRun(
@@ -202,7 +202,7 @@ async def create_run(
         )
         if existing is None:
             raise
-        await _enqueue_run(current_user.id, existing.id)
+        await _enqueue_run(current_user.id, existing.id, existing.trace_context)
         return existing
     await db.refresh(run)
     await audit_service.record(
@@ -216,16 +216,19 @@ async def create_run(
         detail={"assistant": str(run.assistant_id), "model": run.model},
     )
     await db.commit()
-    await _enqueue_run(current_user.id, run.id)
+    await _enqueue_run(current_user.id, run.id, run.trace_context)
     return run
 
 
-async def _enqueue_run(user_id: uuid.UUID, run_id: uuid.UUID) -> None:
+async def _enqueue_run(
+    user_id: uuid.UUID, run_id: uuid.UUID, trace_context: str | None = None
+) -> None:
     """在 500ms 内尽力入队；Run 已持久化，恢复 worker 可补投超时任务。"""
 
     try:
         await asyncio.wait_for(
-            AgentQueue().enqueue(user_id, run_id), timeout=_QUEUE_ENQUEUE_TIMEOUT_SECONDS
+            AgentQueue().enqueue(user_id, run_id, trace_context=trace_context),
+            timeout=_QUEUE_ENQUEUE_TIMEOUT_SECONDS,
         )
     except (OSError, RuntimeError, RedisError, TimeoutError):
         return
@@ -367,7 +370,7 @@ async def submit_input(
         raise HTTPException(status_code=409, detail=str(error)) from error
     await db.commit()
     try:
-        await AgentQueue().enqueue(current_user.id, run.id)
+        await AgentQueue().enqueue(current_user.id, run.id, trace_context=run.trace_context)
     except (OSError, RuntimeError, RedisError):
         pass
     return run
@@ -403,7 +406,7 @@ async def decide_approval(
     await db.commit()
     if run is not None and run.status is AgentRunStatus.queued:
         try:
-            await AgentQueue().enqueue(current_user.id, run.id)
+            await AgentQueue().enqueue(current_user.id, run.id, trace_context=run.trace_context)
         except (OSError, RuntimeError, RedisError):
             pass
         await _events.append(

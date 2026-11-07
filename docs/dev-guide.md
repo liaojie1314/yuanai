@@ -173,6 +173,43 @@ PITR 的 WAL 归档只在演练实例开启，无需改动日常 Compose 数据�
 参数会被拒绝，避免把灾难注入业务实例。
 结果写入 `.codex/dr-drills/<运行标识>/report.json`，最新可分享结果见[灾备演练记录](dr-drills.md)。
 
+### 本地可观测栈
+
+OTel Collector、Langfuse、Prometheus、Grafana、GlitchTip 和基础设施 exporter 使用独立
+`docker-compose.observability.yml`，镜像均固定版本与 digest，不随 `dev:real` 自动启动。
+启动前准备已钉版镜像；脚本使用 `--pull never`，只接受经校验的本机 Docker。
+
+```bash
+pnpm dev:observability --app-env backend/.env  # 采集本地业务库和 Redis，API 默认端口 8000
+pnpm observability:stop                       # 停止容器，保留数据卷
+```
+
+`--app-env` 仅读取本地连接配置，不覆盖业务环境文件；非本地采集地址会被拒绝。
+首次生成的凭据位于 `.codex/observability/config.env`，权限为 600，后续启动复用。
+Langfuse、Grafana、GlitchTip 分别在环回端口 3001、3002、3003。
+API 与 Worker 需设置 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`，再通过原项目
+scripts 启动；异常采集分别设置后端 `SENTRY_DSN`、Web `NEXT_PUBLIC_SENTRY_DSN`。
+未配置时 SDK 不采集。不要将密钥、DSN 或真实用户内容提交到仓库。
+
+业务指标通过 OTLP 汇总 API 和 Worker；Prometheus 不重复计入兼容 `/metrics` 中的同名
+业务序列。四个版本化仪表盘加一个从现有文档生成的 Runbook 面板，覆盖运行、费用、HTTP、
+队列/基础设施及处置手册；五条告警自动加载。加载成功不代表通知已演练或生产 SLO 已达标。
+
+完整的本地合成探针使用独立 API 端口及隔离数据库：
+
+```bash
+pnpm dev:observability --backend-port 8108
+pnpm observability:probe
+pnpm observability:stop
+```
+
+未指定 `--app-env` 时 exporter 指向专属探针环境。探针创建随机数据库、使用初始为空且
+带归属标记的专用 Redis 2 号库，启动 API、Agent Worker 和 Recovery Worker 三个进程；
+真实 Provider 凭据清空。它验证零预算等待、本人 API 解除限制、恢复入队、审批、工具执行、
+Langfuse 链路、指标/账本一致性、Grafana 配置及新增 GlitchTip 脱敏异常。
+完成后只清理本轮进程、探针库、Redis 数据和临时凭据，保留可观测卷中的验收结果。
+报告在 `.codex/observability/probe-<标识>/report.json`；浏览器到 GlitchTip 的链路需另行验收。
+
 ### 启动移动端
 
 保持基础设施与后端运行，另开终端：

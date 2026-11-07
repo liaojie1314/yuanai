@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from opentelemetry import context as otel_context
+from opentelemetry import trace
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -20,7 +21,7 @@ from app.models.approval import ApprovalRequest, ApprovalStatus
 from app.models.assistant import Assistant
 from app.models.persona import AssistantPersona
 from app.models.user import User
-from app.observability.tracing import extract_queue_context
+from app.observability.tracing import extract_queue_context, flush
 from app.observability.tracing import setup as setup_tracing
 from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.agent.event_service import EventStore
@@ -82,13 +83,13 @@ async def execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
     旧负载无该字段时完全 no-op。
     """
 
-    if item.trace_context is None:
-        await _execute_agent_run(item, token)
-        return
     context = extract_queue_context(item.trace_context)
     attached = otel_context.attach(context)
     try:
-        await _execute_agent_run(item, token)
+        with trace.get_tracer(__name__).start_as_current_span(
+            "worker.execute", attributes={"run_id": str(item.run_id)}
+        ):
+            await _execute_agent_run(item, token)
     finally:
         otel_context.detach(attached)
 
@@ -286,11 +287,14 @@ async def main() -> None:
 
     from app.services.governance.heartbeat import start_heartbeat
 
-    setup_tracing()
+    setup_tracing(service_name="yuanai-agent-worker")
     await start_heartbeat("agent_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
-    await AgentWorker(AgentQueue(redis_client)).run(stop_event)
+    try:
+        await AgentWorker(AgentQueue(redis_client)).run(stop_event)
+    finally:
+        flush()
 
 
 if __name__ == "__main__":

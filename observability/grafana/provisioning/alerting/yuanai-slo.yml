@@ -1,26 +1,28 @@
-# Grafana 告警规则 provisioning（Phase 8；目标与 runbook 见 docs/slo.md 与 docs/runbooks/）
+# Grafana 告警规则；目标与处置方法见 docs/slo.md 和 docs/runbooks/。
+apiVersion: 1
 groups:
-  - org_id: 1
+  - orgId: 1
     name: yuanai-agent-slo
+    folder: yuanai
     interval: 1m
     rules:
       - title: Run 失败率高（5m 窗口 > 20%）
         uid: yuanai-run-failure-rate
         condition: C
         data:
-          - ref_id: A
-            relative_time_range: { from: 300, to: 0 }
-            datasource_uid: prom
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prom
             model:
               editorMode: code
-              expr: 'sum(rate(agent_runs_total{status=~"failed|dead_letter"}[5m])) / clamp_min(sum(rate(agent_runs_total[5m])), 1e-9)'
+              expr: 'sum(rate(agent_runs_total{status="failed"}[5m])) / clamp_min(sum(rate(agent_runs_total{status=~"succeeded|failed|cancelled"}[5m])), 1e-9)'
               instant: true
               intervalMs: 1000
               legendFormat: __auto
               range: false
               refId: A
-          - ref_id: C
-            datasource_uid: __expr__
+          - refId: C
+            datasourceUid: __expr__
             model:
               type: threshold
               expression: A
@@ -32,7 +34,7 @@ groups:
         for: 5m
         annotations:
           summary: Run 失败率超过 20%
-          runbook_url: https://127.0.0.1/runbooks/alert-run-failure.md
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
         labels:
           severity: warning
 
@@ -40,9 +42,9 @@ groups:
         uid: yuanai-run-p95-duration
         condition: C
         data:
-          - ref_id: A
-            relative_time_range: { from: 300, to: 0 }
-            datasource_uid: prom
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prom
             model:
               editorMode: code
               expr: 'histogram_quantile(0.95, sum by (le) (rate(agent_run_duration_seconds_bucket[5m])))'
@@ -51,8 +53,8 @@ groups:
               legendFormat: __auto
               range: false
               refId: A
-          - ref_id: C
-            datasource_uid: __expr__
+          - refId: C
+            datasourceUid: __expr__
             model:
               type: threshold
               expression: A
@@ -64,7 +66,7 @@ groups:
         for: 5m
         annotations:
           summary: Run P95 时长超过 300 秒
-          runbook_url: https://127.0.0.1/runbooks/alert-run-failure.md
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
         labels:
           severity: warning
 
@@ -72,9 +74,9 @@ groups:
         uid: yuanai-approval-stall
         condition: C
         data:
-          - ref_id: A
-            relative_time_range: { from: 600, to: 0 }
-            datasource_uid: prom
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prom
             model:
               editorMode: code
               expr: 'histogram_quantile(0.95, sum by (le) (rate(agent_approval_wait_seconds_bucket[10m])))'
@@ -83,8 +85,8 @@ groups:
               legendFormat: __auto
               range: false
               refId: A
-          - ref_id: C
-            datasource_uid: __expr__
+          - refId: C
+            datasourceUid: __expr__
             model:
               type: threshold
               expression: A
@@ -96,7 +98,7 @@ groups:
         for: 10m
         annotations:
           summary: 审批等待 P95 超过 10 分钟
-          runbook_url: https://127.0.0.1/runbooks/alert-approval-stall.md
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=2
         labels:
           severity: warning
 
@@ -104,9 +106,9 @@ groups:
         uid: yuanai-recovery-storm
         condition: C
         data:
-          - ref_id: A
-            relative_time_range: { from: 600, to: 0 }
-            datasource_uid: prom
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prom
             model:
               editorMode: code
               expr: 'sum(increase(agent_recovery_total[10m]))'
@@ -115,8 +117,8 @@ groups:
               legendFormat: __auto
               range: false
               refId: A
-          - ref_id: C
-            datasource_uid: __expr__
+          - refId: C
+            datasourceUid: __expr__
             model:
               type: threshold
               expression: A
@@ -128,7 +130,7 @@ groups:
         for: 0m
         annotations:
           summary: Run 崩溃自动恢复 10 分钟内超过 5 次
-          runbook_url: https://127.0.0.1/runbooks/alert-run-failure.md
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
         labels:
           severity: critical
 
@@ -136,9 +138,9 @@ groups:
         uid: yuanai-budget-blocks
         condition: C
         data:
-          - ref_id: A
-            relative_time_range: { from: 3600, to: 0 }
-            datasource_uid: prom
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prom
             model:
               editorMode: code
               expr: 'sum(increase(gov_budget_blocks_total[1h]))'
@@ -147,8 +149,8 @@ groups:
               legendFormat: __auto
               range: false
               refId: A
-          - ref_id: C
-            datasource_uid: __expr__
+          - refId: C
+            datasourceUid: __expr__
             model:
               type: threshold
               expression: A
@@ -160,6 +162,6 @@ groups:
         for: 0m
         annotations:
           summary: 预算硬上限 1 小时内拦截超过 10 次
-          runbook_url: https://127.0.0.1/runbooks/kill-switch.md
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=3
         labels:
           severity: warning

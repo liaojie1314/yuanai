@@ -36,16 +36,18 @@ from app.models.approval import ApprovalRequest, ApprovalRiskLevel
 from app.models.budget import UserBudget
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
+from app.models.tenant import Tenant
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
 from app.models.user import User
 from app.observability.tracing import (
     SPAN_AGENT_RUN,
-    SPAN_APPROVAL_WAIT,
     SPAN_CONTEXT_BUILD,
-    SPAN_MEMORY_EXTRACT,
     SPAN_MODEL_CALL,
     SPAN_POLICY_EVALUATE,
     SPAN_TOOL_EXECUTE,
+    current_trace_context,
+    extract_queue_context,
+    validate_trace_context,
 )
 from app.schemas.knowledge import KnowledgeCitation
 from app.schemas.memory import MEMORY_SEARCH_MAX_QUERY_CHARS, MemoryContextItem
@@ -238,14 +240,25 @@ class AgentCoordinator:
             self._prices = None
             self._effective_policy = None
         # attributes 只放白名单键（redaction 兜底过滤其余），不含任何正文或凭据。
+        persisted_context = validate_trace_context(run.trace_context)
         with self._tracer.start_as_current_span(
             SPAN_AGENT_RUN,
+            context=extract_queue_context(persisted_context) if persisted_context else None,
             attributes={
                 "run_id": str(run.id),
                 "model": run.model,
-                "tenant_id": str(run.tenant_id),
             },
         ) as run_span:
+            if run_span.is_recording() and db is not None:
+                namespace = await db.scalar(
+                    select(Tenant.namespace).where(Tenant.id == run.tenant_id)
+                )
+                if namespace is not None:
+                    run_span.set_attribute("tenant.namespace", namespace)
+            elif db is None:
+                run_span.set_attribute("tenant_id", str(run.tenant_id))
+            if persisted_context is None:
+                run.trace_context = current_trace_context()
             result = await self._run_bounded_loop(
                 run,
                 started=started,
@@ -425,7 +438,7 @@ class AgentCoordinator:
             return self._failure(run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽")
         run.status = AgentRunStatus.running
         await self._emit(run, "run_started", {"model": run.model, "max_steps": max_steps})
-        with self._tracer.start_as_current_span(SPAN_MEMORY_EXTRACT):
+        with self._tracer.start_as_current_span("memory.retrieve"):
             memory_context = await self._memory_context(run, db)
         knowledge_context = await self._knowledge_context(run, db)
         if knowledge_context:
@@ -791,9 +804,9 @@ class AgentCoordinator:
                         )
                     if approval_id is None:
                         with self._tracer.start_as_current_span(
-                            SPAN_APPROVAL_WAIT,
+                            "approval.request",
                             attributes={"tool": call.name, "status": "waiting"},
-                        ):
+                        ) as approval_span:
                             approval_step = AgentStep(
                                 id=uuid.uuid4(),
                                 run_id=run.id,
@@ -807,7 +820,7 @@ class AgentCoordinator:
                             )
                             run.current_step += 1
                             run.steps.append(approval_step)
-                            await self._approval_service.create_request(
+                            approval_request = await self._approval_service.create_request(
                                 run=run,
                                 step=approval_step,
                                 tool_name=call.name,
@@ -817,6 +830,7 @@ class AgentCoordinator:
                                 action_summary=f"执行工具 {call.name}",
                                 db=db,
                             )
+                            approval_span.set_attribute("approval_id", str(approval_request.id))
                             if execution is not None and db is not None:
                                 execution.step_id = approval_step.id
                                 execution.status = ToolExecutionStatus.waiting
