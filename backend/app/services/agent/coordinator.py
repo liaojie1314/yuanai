@@ -437,6 +437,9 @@ class AgentCoordinator:
             await self._record_runtime_denial(run, db, "budget_exceeded", "max_steps")
             return self._failure(run, AgentErrorCode.AGENT_STEP_LIMIT_EXCEEDED, "Step 预算已耗尽")
         run.status = AgentRunStatus.running
+        # 上一次等待的原因在此前边界检查中已确认解除，新执行片段不保留过期错误。
+        run.error_code = None
+        run.error_message = None
         await self._emit(run, "run_started", {"model": run.model, "max_steps": max_steps})
         with self._tracer.start_as_current_span("memory.retrieve"):
             memory_context = await self._memory_context(run, db)
@@ -838,6 +841,8 @@ class AgentCoordinator:
                                 execution.error_message = "工具执行需要审批"
                                 await db.flush()
                             run.status = AgentRunStatus.waiting_approval
+                            run.error_code = None
+                            run.error_message = None
                             await self._emit(
                                 run,
                                 "approval_required",

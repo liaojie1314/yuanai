@@ -167,7 +167,7 @@ async def test_waiting_budget_release_after_window_reset(
     enqueued: list[tuple[uuid.UUID, uuid.UUID]] = []
 
     class FakeQueue:
-        async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+        async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID, **_kwargs: object) -> bool:
             enqueued.append((tenant_id, run_id))
             return True
 
@@ -188,3 +188,78 @@ async def test_waiting_budget_release_after_window_reset(
     # 超限时不再放行：窗口内其他已完成 Run 的消耗顶到上限（waiting 自身不计消耗）
     await _run_row(db, test_user, cost_cny=Decimal("100"))
     assert await module._release_waiting_budget(test_user.id, run.id) is False
+
+
+async def test_waiting_budget_release_clears_previous_budget_error(
+    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """预算恢复转回 queued 时清空旧预算错误，仍超限时保留等待原因。"""
+
+    from app.workers import recovery_worker as module
+
+    run = await _run_row(db, test_user, status=AgentRunStatus.waiting_budget)
+    run.model = "runtime-test-model"
+    run.model_prices = {"input": 1.0, "output": 2.0}
+    run.error_code = "AGENT_COST_BUDGET_EXCEEDED"
+    run.error_message = "Agent 预算已耗尽"
+    budget = UserBudget(user_id=str(test_user.id), daily_cost_cny_limit=Decimal("0"))
+    db.add(budget)
+    await db.commit()
+
+    enqueued: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    class FakeQueue:
+        async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID, **_kwargs: object) -> bool:
+            enqueued.append((tenant_id, run_id))
+            return True
+
+    monkeypatch.setattr(module, "AsyncSessionLocal", TestSessionLocal)
+    monkeypatch.setattr(module, "AgentQueue", lambda client=None: FakeQueue())
+
+    assert await module._release_waiting_budget(test_user.id, run.id) is False
+    await db.refresh(run)
+    assert run.status is AgentRunStatus.waiting_budget
+    assert run.error_code == "AGENT_COST_BUDGET_EXCEEDED"
+    assert run.error_message == "Agent 预算已耗尽"
+    assert enqueued == []
+
+    budget.daily_cost_cny_limit = Decimal("100")
+    await db.commit()
+    assert await module._release_waiting_budget(test_user.id, run.id) is True
+    await db.refresh(run)
+    assert run.status is AgentRunStatus.queued
+    assert run.error_code is None
+    assert run.error_message is None
+    assert enqueued == [(test_user.id, run.id)]
+
+
+async def test_governance_waiting_input_release_clears_wait_reason(
+    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """暂停解除后 waiting_input 回到 queued 时不残留治理等待原因。"""
+
+    from app.workers import recovery_worker as module
+
+    run = await _run_row(db, test_user, status=AgentRunStatus.waiting_input)
+    run.model = "runtime-test-model"
+    run.model_prices = {"input": 1.0, "output": 2.0}
+    run.error_message = "AGENT_PAUSED"
+    db.add(UserBudget(user_id=str(test_user.id), daily_cost_cny_limit=Decimal("100")))
+    await db.commit()
+
+    enqueued: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    class FakeQueue:
+        async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID, **_kwargs: object) -> bool:
+            enqueued.append((tenant_id, run_id))
+            return True
+
+    monkeypatch.setattr(module, "AsyncSessionLocal", TestSessionLocal)
+    monkeypatch.setattr(module, "AgentQueue", lambda client=None: FakeQueue())
+
+    assert await module._release_waiting_budget(test_user.id, run.id) is True
+    await db.refresh(run)
+    assert run.status is AgentRunStatus.queued
+    assert run.error_code is None
+    assert run.error_message is None
+    assert enqueued == [(test_user.id, run.id)]

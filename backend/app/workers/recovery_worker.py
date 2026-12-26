@@ -109,6 +109,9 @@ async def _release_waiting_budget(tenant_id: uuid.UUID, run_id: uuid.UUID) -> bo
             except budget_service.BudgetExceededError:
                 return False
             run.status = AgentRunStatus.queued
+            # 预算或治理等待已经解除，重新入队时不能把过期的等待原因当诊断错误暴露。
+            run.error_code = None
+            run.error_message = None
     await AgentQueue(redis_client).enqueue(tenant_id, run_id, trace_context=run.trace_context)
     return True
 

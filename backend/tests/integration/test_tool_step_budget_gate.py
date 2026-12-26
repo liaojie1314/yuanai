@@ -214,7 +214,7 @@ async def test_recovery_does_not_requeue_known_admission_blocks(
     enqueued = []
 
     class Queue:
-        async def enqueue(self, *args):
+        async def enqueue(self, *args, **_kwargs):
             enqueued.append(args)
             return True
 

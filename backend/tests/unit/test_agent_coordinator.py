@@ -426,11 +426,16 @@ async def test_high_risk_tool_waits_for_approval_without_execution() -> None:
         assistant_id=uuid.uuid4(),
         goal="需要审批",
         model="runtime-test-model",
+        error_code=AgentErrorCode.AGENT_COST_BUDGET_EXCEEDED.value,
+        error_message="Agent 预算已耗尽",
     )
 
     result = await coordinator.run(run)
 
     assert result.status is AgentRunStatus.waiting_approval
+    assert result.error_code is AgentErrorCode.TOOL_APPROVAL_REQUIRED
+    assert run.error_code is None
+    assert run.error_message is None
     assert calls == 0
 
 
