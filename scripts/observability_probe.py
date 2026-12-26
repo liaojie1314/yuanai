@@ -415,12 +415,14 @@ async def main() -> None:
                     "reservations_zero": True,
                 }
             auth = (values["OBS_LANGFUSE_PUBLIC_KEY"], values["OBS_LANGFUSE_SECRET_KEY"])
+            langfuse_base = f"http://127.0.0.1:{values.get('OBS_LANGFUSE_PORT', '3001')}"
+            prometheus_base = f"http://127.0.0.1:{values.get('OBS_PROMETHEUS_PORT', '9090')}"
             captured = []
             for trace_id in traces:
 
                 async def complete_trace(current_trace_id: str = trace_id):
                     response = await client.get(
-                        f"http://127.0.0.1:3001/api/public/traces/{current_trace_id}", auth=auth
+                        f"{langfuse_base}/api/public/traces/{current_trace_id}", auth=auth
                     )
                     if response.status_code != 200:
                         return None
@@ -450,7 +452,7 @@ async def main() -> None:
 
             async def prometheus_query(expression):
                 response = await client.get(
-                    "http://127.0.0.1:9090/api/v1/query", params={"query": expression}
+                    f"{prometheus_base}/api/v1/query", params={"query": expression}
                 )
                 response.raise_for_status()
                 return response.json()["data"]["result"]
@@ -468,7 +470,7 @@ async def main() -> None:
                 rel_tol=1e-6,
                 abs_tol=1e-9,
             )
-            targets = (await client.get("http://127.0.0.1:9090/api/v1/targets")).json()["data"][
+            targets = (await client.get(f"{prometheus_base}/api/v1/targets")).json()["data"][
                 "activeTargets"
             ]
             assert len(targets) == 4 and all(target["health"] == "up" for target in targets)

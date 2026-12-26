@@ -186,7 +186,9 @@ pnpm observability:stop                       # 停止容器，保留数据卷
 
 `--app-env` 仅读取本地连接配置，不覆盖业务环境文件；非本地采集地址会被拒绝。
 首次生成的凭据位于 `.codex/observability/config.env`，权限为 600，后续启动复用。
-Langfuse、Grafana、GlitchTip 分别在环回端口 3001、3002、3003。
+默认 Langfuse、Grafana、GlitchTip、Prometheus 分别在环回端口 3001、3002、3003、9090；
+若端口被其他项目占用，可在 `config.env` 中设置 `OBS_LANGFUSE_PORT` / `OBS_PROMETHEUS_PORT`
+后重新启动。
 API 与 Worker 需设置 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`，再通过原项目
 scripts 启动；异常采集分别设置后端 `SENTRY_DSN`、Web `NEXT_PUBLIC_SENTRY_DSN`。
 未配置时 SDK 不采集。不要将密钥、DSN 或真实用户内容提交到仓库。

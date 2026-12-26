@@ -5,7 +5,7 @@ x-owned: &owned
 
 x-langfuse-environment: &langfuse-environment
   DATABASE_URL: postgresql://observability:${OBS_POSTGRES_PASSWORD}@telemetry-postgres:5432/langfuse
-  NEXTAUTH_URL: http://127.0.0.1:3001
+  NEXTAUTH_URL: http://127.0.0.1:${OBS_LANGFUSE_PORT:-3001}
   NEXTAUTH_SECRET: ${OBS_AUTH_SECRET}
   SALT: ${OBS_SALT}
   ENCRYPTION_KEY: ${OBS_ENCRYPTION_KEY}
@@ -128,7 +128,7 @@ services:
       LANGFUSE_INIT_USER_EMAIL: observability@example.invalid
       LANGFUSE_INIT_USER_NAME: YuanAI Local
       LANGFUSE_INIT_USER_PASSWORD: ${OBS_ADMIN_PASSWORD}
-    ports: ['127.0.0.1:3001:3000']
+    ports: ['127.0.0.1:${OBS_LANGFUSE_PORT:-3001}:3000']
     healthcheck:
       test:
         [
@@ -177,7 +177,7 @@ services:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ${OBS_RUNTIME_DIR}/backend-targets.json:/etc/prometheus/backend-targets.json:ro
       - telemetry_prometheus:/prometheus
-    ports: ['127.0.0.1:9090:9090']
+    ports: ['127.0.0.1:${OBS_PROMETHEUS_PORT:-9090}:9090']
     mem_limit: 256m
 
   postgres-exporter:

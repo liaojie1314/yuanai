@@ -281,8 +281,10 @@ async function main(args) {
     '../scripts/observability_bootstrap.py',
     '--glitchtip',
   ])
+  const langfusePort = values.OBS_LANGFUSE_PORT || '3001'
+  const prometheusPort = values.OBS_PROMETHEUS_PORT || '9090'
   console.log(
-    '可观测栈已启动：Langfuse http://127.0.0.1:3001，Grafana http://127.0.0.1:3002，GlitchTip http://127.0.0.1:3003。'
+    `可观测栈已启动：Langfuse http://127.0.0.1:${langfusePort}，Grafana http://127.0.0.1:3002，GlitchTip http://127.0.0.1:3003，Prometheus http://127.0.0.1:${prometheusPort}。`
   )
   console.log(`本地引导凭据保存在 ${envFile}，权限 600。`)
 }
