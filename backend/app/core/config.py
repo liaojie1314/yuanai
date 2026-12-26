@@ -108,6 +108,8 @@ class Settings(BaseSettings):
 
     # SecretStore 主密钥；只用于数据库 Secret 的 AES-GCM 加解密，不回退到 JWT 密钥。
     secret_store_encryption_key: str = ""
+    # 轮换窗口内只用于读取旧密文，重加密完成后移除。
+    secret_store_previous_encryption_key: str = ""
 
     # stdio MCP 只允许部署显式列出的可执行文件，空值表示关闭此 transport。
     mcp_stdio_command_allowlist: str = ""

@@ -210,6 +210,23 @@ Langfuse 链路、指标/账本一致性、Grafana 配置及新增 GlitchTip 脱
 完成后只清理本轮进程、探针库、Redis 数据和临时凭据，保留可观测卷中的验收结果。
 报告在 `.codex/observability/probe-<标识>/report.json`；浏览器到 GlitchTip 的链路需另行验收。
 
+### SecretStore 主密钥轮换
+
+`DatabaseSecretStore` 使用独立的部署主密钥加密数据库中的租户 Secret。轮换时在部署环境中
+同时配置 `SECRET_STORE_ENCRYPTION_KEY`（新主钥）和 `SECRET_STORE_PREVIOUS_ENCRYPTION_KEY`
+（只读旧主钥），滚动重启所有 API / Worker 后执行：
+
+```bash
+pnpm secrets:rotate
+```
+
+命令不接受命令行参数，成功只输出 `{"status":"success","rotated":N}`，并把
+`secret.rotate` 写入审计；整次重加密与成功审计同事务，失败会回滚并保留安全错误码。
+验证完成后移除前钥配置并再次滚动重启；环境变量 Secret 不参与轮换。
+
+完整顺序、回滚方式、错误码与验证要求见
+[SecretStore 主密钥轮换](security/secret-key-rotation.md)。
+
 ### 启动移动端
 
 保持基础设施与后端运行，另开终端：

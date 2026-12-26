@@ -12,7 +12,8 @@ from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
@@ -106,10 +107,47 @@ class DatabaseSecretStore:
         return hashlib.sha256(source.encode("utf-8")).digest()
 
     @staticmethod
+    def _previous_key() -> bytes | None:
+        """仅在过渡窗口提供上一把读取密钥。"""
+        source = settings.secret_store_previous_encryption_key
+        return hashlib.sha256(source.encode("utf-8")).digest() if source else None
+
+    @staticmethod
     def _aad(owner_id: uuid.UUID, secret_id: uuid.UUID) -> bytes:
         """将密文绑定到租户和记录 ID，阻止跨记录替换。"""
 
         return f"{owner_id}:{secret_id}".encode("ascii")
+
+    @classmethod
+    def _encrypt(cls, owner_id: uuid.UUID, secret_id: uuid.UUID, value: str, key: bytes) -> str:
+        """沿用密文格式与身份绑定，每次加密生成独立 nonce。"""
+        nonce = secrets.token_bytes(12)
+        ciphertext = AESGCM(key).encrypt(
+            nonce, value.encode("utf-8"), cls._aad(owner_id, secret_id)
+        )
+        return ".".join(
+            base64.urlsafe_b64encode(part).decode("ascii").rstrip("=")
+            for part in (nonce, ciphertext)
+        )
+
+    @classmethod
+    def _decrypt(
+        cls, record: SecretRecord, key: bytes, previous_key: bytes | None
+    ) -> tuple[str, bool]:
+        """先验主钥，再验前钥；返回正文和是否仍依赖前钥。"""
+        nonce_value, ciphertext_value = record.ciphertext.split(".", 1)
+        nonce = base64.urlsafe_b64decode(nonce_value + "=" * (-len(nonce_value) % 4))
+        ciphertext = base64.urlsafe_b64decode(ciphertext_value + "=" * (-len(ciphertext_value) % 4))
+        aad = cls._aad(record.owner_id, record.id)
+        try:
+            plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
+            used_previous = False
+        except InvalidTag:
+            if previous_key is None:
+                raise
+            plaintext = AESGCM(previous_key).decrypt(nonce, ciphertext, aad)
+            used_previous = True
+        return plaintext.decode("utf-8"), used_previous
 
     @classmethod
     def _reference(cls, owner_id: uuid.UUID, secret_id: uuid.UUID) -> SecretRef:
@@ -140,14 +178,7 @@ class DatabaseSecretStore:
         if not value or len(value) > self._MAX_VALUE_LENGTH:
             raise SecretStoreUnavailableError("secret value is empty or too large")
         secret_id = uuid.uuid4()
-        nonce = secrets.token_bytes(12)
-        ciphertext = AESGCM(self._key()).encrypt(
-            nonce, value.encode("utf-8"), self._aad(owner_id, secret_id)
-        )
-        encoded = ".".join(
-            base64.urlsafe_b64encode(part).decode("ascii").rstrip("=")
-            for part in (nonce, ciphertext)
-        )
+        encoded = self._encrypt(owner_id, secret_id, value, self._key())
         async with self._session_factory() as session:
             session.add(SecretRecord(id=secret_id, owner_id=owner_id, ciphertext=encoded))
             await session.commit()
@@ -166,17 +197,65 @@ class DatabaseSecretStore:
         if record is None:
             return None
         try:
-            nonce_value, ciphertext_value = record.ciphertext.split(".", 1)
-            nonce = base64.urlsafe_b64decode(nonce_value + "=" * (-len(nonce_value) % 4))
-            ciphertext = base64.urlsafe_b64decode(
-                ciphertext_value + "=" * (-len(ciphertext_value) % 4)
-            )
-            plaintext = AESGCM(self._key()).decrypt(
-                nonce, ciphertext, self._aad(owner_id, secret_id)
-            )
-            return plaintext.decode("utf-8")
+            value, _ = self._decrypt(record, self._key(), self._previous_key())
+            return value
         except (InvalidTag, UnicodeDecodeError, ValueError, TypeError) as error:
             raise SecretStoreUnavailableError("secret ciphertext is invalid") from error
+
+    async def rotate_key(self) -> int:
+        """原子重加密全部旧密文并审计，返回实际更新数。
+
+        所有写进程须先加载同一组主钥与前钥。任何密文或审计失败都会回滚整批，
+        引用、归属和已使用主钥的密文保持不变；失败审计另开事务保存。
+        """
+        from app.services.governance import audit_service
+
+        try:
+            key = self._key()
+            previous_key = self._previous_key()
+            if previous_key is None or previous_key == key:
+                raise SecretStoreUnavailableError("SECRET_ROTATION_KEYS_INVALID")
+            async with self._session_factory.begin() as session:
+                # 表锁阻止插入、删除和另一轮轮换穿过扫描；等待有界，普通读取不阻塞。
+                await session.execute(text("SET LOCAL lock_timeout = '5s'"))
+                await session.execute(text("LOCK TABLE secret_records IN SHARE ROW EXCLUSIVE MODE"))
+                records = await session.stream_scalars(
+                    select(SecretRecord).order_by(SecretRecord.id).execution_options(yield_per=200)
+                )
+                rotated = 0
+                async for record in records:
+                    value, used_previous = self._decrypt(record, key, previous_key)
+                    if used_previous:
+                        record.ciphertext = self._encrypt(record.owner_id, record.id, value, key)
+                        await session.flush()
+                        rotated += 1
+                    session.expunge(record)
+                await audit_service.record(
+                    session,
+                    action="secret.rotate",
+                    actor_role="system",
+                    resource_type="secret_store",
+                    detail={"rotated": rotated},
+                )
+            return rotated
+        except SecretStoreUnavailableError:
+            error_code = "SECRET_ROTATION_KEYS_INVALID"
+        except (InvalidTag, UnicodeDecodeError, ValueError, TypeError):
+            error_code = "SECRET_ROTATION_CIPHERTEXT_INVALID"
+        except SQLAlchemyError:
+            error_code = "SECRET_ROTATION_DATABASE_ERROR"
+
+        async with self._session_factory.begin() as session:
+            await session.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await audit_service.record(
+                session,
+                action="secret.rotate",
+                actor_role="system",
+                resource_type="secret_store",
+                outcome="failure",
+                detail={"rotated": 0, "error_code": error_code},
+            )
+        raise SecretStoreUnavailableError(error_code)
 
     async def delete(self, owner_id: uuid.UUID, secret_ref: SecretRef) -> None:
         """删除本租户的凭证记录；重复删除保持幂等。"""
