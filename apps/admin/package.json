@@ -14,12 +14,13 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@sentry/nextjs": "8.40.0",
     "@tanstack/react-query": "^5.0.0",
     "@yuanai/core": "workspace:*",
     "@yuanai/types": "workspace:*",
     "@yuanai/ui": "workspace:*",
-    "next-intl": "^4.13.0",
     "next": "15.5.20",
+    "next-intl": "^4.13.0",
     "react": "19.2.7",
     "react-dom": "19.2.7"
   },

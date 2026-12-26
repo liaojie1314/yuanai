@@ -190,7 +190,8 @@ pnpm observability:stop                       # 停止容器，保留数据卷
 若端口被其他项目占用，可在 `config.env` 中设置 `OBS_LANGFUSE_PORT` / `OBS_PROMETHEUS_PORT`
 后重新启动。
 API 与 Worker 需设置 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`，再通过原项目
-scripts 启动；异常采集分别设置后端 `SENTRY_DSN`、Web `NEXT_PUBLIC_SENTRY_DSN`。
+scripts 启动；异常采集分别设置后端 `SENTRY_DSN`、Web 与 Admin 的
+`NEXT_PUBLIC_SENTRY_DSN` / `SENTRY_DSN`。
 未配置时 SDK 不采集。不要将密钥、DSN 或真实用户内容提交到仓库。
 
 业务指标通过 OTLP 汇总 API 和 Worker；Prometheus 不重复计入兼容 `/metrics` 中的同名
