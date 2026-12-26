@@ -3,8 +3,9 @@
 > 本文档只面向开发者，**请勿把 Client Secret 提交到代码库**。
 
 当前落地：**GitHub** + **Google**（均无商务审核、可免费本地测试；Google 用测试模式免审核）。
-计划中：微信开放平台（需企业主体认证，二期落地）。
-登录页 UI 保留三个入口（GitHub / Google / 微信），微信按 disabled + tooltip 「第三方登录即将开放」占位。Apple Sign-In 依赖 $99/年 Apple Developer 会员，已从占位列表移除。
+计划中：微信开放平台（需企业主体认证，二期落地）。后端尚未提供微信 OAuth 路由与配置，
+Web 登录页和设置页目前只展示 GitHub / Google，微信入口已隐藏。Apple Sign-In 依赖 $99/年
+Apple Developer 会员，不列入路线。
 
 `oauth_service` 已抽象为 provider-keyed 流程：`_link_or_create_user(provider, profile, db)` 按 `_PROVIDER_ID_ATTR` 映射到 `users.{provider}_id` 列，账号关联规则对所有 provider 一致（见第六节）。新增 provider 只需补 `build_{p}_authorize_url` / `_exchange_{p}_code_for_token` / `_fetch_{p}_profile` / `complete_{p}_callback`、一列 `{p}_id` 和三条路由。
 
@@ -142,7 +143,7 @@ Google userinfo 未验证邮箱（`email_verified=false`）会被拒绝（`OAUTH
 
 集成测试：`backend/tests/integration/test_oauth_google.py`（9 例，mock `_exchange_google_code_for_token` / `_fetch_google_profile`）。
 
-## 八、扩展到再新的 provider
+## 八、扩展新的 provider
 
 `oauth_service` 已 provider-keyed，新增一个 provider（如 GitLab）只需：
 
@@ -157,9 +158,9 @@ Apple 需签名密钥 (JWT client_secret) + 私有邮箱转发，参考 <https:/
 
 ---
 
-## 八、移动端 browser OAuth（GitHub / Google）
+## 九、移动端登录（浏览器 OAuth 与原生 Google Sign-In）
 
-移动端登录页使用 `expo-web-browser` 打开：
+GitHub 登录，以及在未配置原生 client id 时回退的 Google 登录，使用 `expo-web-browser` 打开：
 
 ```
 GET /api/v1/auth/{github|google}?mobile=1
@@ -175,4 +176,7 @@ yuanai://oauth/callback?access_token=...&refresh_token=...
 
 - **不需要** 改 Google/GitHub 控制台里的 redirect_uri（仍指向后端 `/api/v1/auth/*/callback`）
 - **不需要** 原生 `@react-native-google-signin` 才能完成 v1 登录
+- 配置 `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` 后，Android/iOS 的 Google 登录优先走原生
+  Sign-In，以 id_token 调用 `POST /auth/google/native`；申请步骤见
+  [Android 原生 Google 登录](google-android-oauth.md)
 - Web 路径（不带 `mobile` 或 `mobile=0`）行为不变，仍回 `{WEB_APP_URL}/oauth/callback`

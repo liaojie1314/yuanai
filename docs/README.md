@@ -1,37 +1,74 @@
 # 元AI 文档索引
 
-本目录是项目全部文档的唯一入口。`docs-internal/` 与 `.codex/` 中的项目文档已于 2026-09-15
-并入本目录，不再分散存放。
+本目录是项目文档的唯一入口；`docs-internal/` 已撤销，`.codex/` 仅保留不入 Git 的本机环境记录。
+项目入口：[README](../README.md)（产品与快速开始）· [CLAUDE.md](../CLAUDE.md)（开发导航）·
+[AGENTS.md](../AGENTS.md)（AI 代理操作规范）。
 
 > **交付状态的唯一真源是 [master-plan.md](master-plan.md)。**
+> 阶段进度看 [§1 阶段状态总表](master-plan.md#1-阶段状态总表)，未做清单看
+> [§0 未做清单总览](master-plan.md#0-未做清单总览单一真源)。
 > 「某功能做完没有」「下一步做什么」一律以它为准，不以 README、CLAUDE.md 或会话记忆为准。
 
 ## 新人路线
 
-| 顺序 | 文档                                 | 说明                                 |
-| ---- | ------------------------------------ | ------------------------------------ |
-| 1    | [开发运行指南](dev-guide.md)         | Mock / 全栈模式启动命令，先读这份    |
-| 2    | [AI 大模型接入指南](ai-providers.md) | DeepSeek / OpenAI / Claude Key 配置  |
-| 3    | [开发规范](dev-standards.md)         | ESLint / Prettier / Husky / 提交规范 |
-| 4    | [测试规范](testing-standards.md)     | 单元 / 集成 / E2E 规范与用例         |
+按顺序阅读即可跑起来并遵守项目门禁；理解全貌后，再按任务查后续分类。
+
+| 顺序 | 文档                                 | 说明                                          |
+| ---- | ------------------------------------ | --------------------------------------------- |
+| 1    | [开发运行指南](dev-guide.md)         | Mock / 全栈模式启动、常驻 worker 与本地服务   |
+| 2    | [AI 大模型接入指南](ai-providers.md) | DeepSeek / OpenAI / Claude 等 Key 与搜索配置  |
+| 3    | [开发规范](dev-standards.md)         | TypeScript / Python / ESLint / Prettier / Git |
+| 4    | [测试规范](testing-standards.md)     | 单元 / 集成 / E2E 规范与覆盖率门禁            |
 
 ## 核心参考
 
-| 文档                                      | 说明                               |
-| ----------------------------------------- | ---------------------------------- |
-| [交付状态总表](master-plan.md)            | **单一真源**：阶段状态与待办       |
-| [架构设计](architecture.md)               | 系统架构、数据流、组件关系         |
-| [API 设计](api-design.md)                 | 后端接口完整规范                   |
-| [UI 规范](ui-spec.md)                     | 设计系统、颜色、组件规范           |
-| [页面设计](page-design.md)                | OpenDesign 原型设计规范            |
-| [媒体生成与音乐配置](media-generation.md) | 图片、视频、音乐任务与本机模型     |
-| [部署指南](deployment.md)                 | 服务器选型、配置推荐、域名与 HTTPS |
-| [发版与 CI/CD](release.md)                | release-it、Secrets 与 Actions     |
-| [跨端排障记录](troubleshooting.md)        | 已解决问题与真机调试方法           |
+| 文档                                                         | 说明                                                 |
+| ------------------------------------------------------------ | ---------------------------------------------------- |
+| [交付状态总表](master-plan.md)                               | **单一真源**：阶段状态、未做清单、验收缺口与运行证据 |
+| [迭代路线图](ROADMAP.md)                                     | 跨阶段依赖与推荐阅读路线，不复制状态表               |
+| [架构设计](architecture.md)                                  | 系统架构、数据流与组件关系                           |
+| [API 设计](api-design.md)                                    | 后端接口完整规范                                     |
+| [UI 规范](ui-spec.md)                                        | 设计系统、颜色与组件规范                             |
+| [页面设计](page-design.md)                                   | OpenDesign 原型设计规范                              |
+| [媒体生成与音乐配置](media-generation.md)                    | 图片、视频、音乐任务与本机模型                       |
+| [架构决策记录（adr/）](adr/)                                 | 架构决策与取舍                                       |
+| [ADR-0001：租户隔离](adr/0001-tenant-isolation-app-layer.md) | 应用层租户隔离与 PostgreSQL RLS 的取舍               |
 
-## 分阶段实施文档
+## 运维与安全
 
-见 [phases/](phases/)。阶段状态不写在阶段文档里，统一看 [master-plan.md](master-plan.md)。
+| 文档                                                      | 说明                                   |
+| --------------------------------------------------------- | -------------------------------------- |
+| [安全威胁模型](security/threat-model.md)                  | 资产、信任边界、STRIDE 威胁与残余风险  |
+| [SecretStore 主密钥轮换](security/secret-key-rotation.md) | 双密钥过渡、原子重加密流程与安全约束   |
+| [SLO 与告警](slo.md)                                      | 服务目标、测量方法与告警映射           |
+| [灾备演练记录](dr-drills.md)                              | 本地隔离恢复演练与 RPO/RTO 边界        |
+| [运维手册](runbooks/)                                     | 告警处置、DLQ 对账、熔断与 kill switch |
+| [部署指南](deployment.md)                                 | 服务器选型、配置推荐、域名与 HTTPS     |
+| [发版与 CI/CD](release.md)                                | release-it、Secrets 与 Actions         |
+| [跨端排障记录](troubleshooting.md)                        | 已解决问题与真机调试方法               |
+
+### 运维手册
+
+| 手册                                                          | 场景                                     |
+| ------------------------------------------------------------- | ---------------------------------------- |
+| [审批滞留](runbooks/alert-approval-stall.md)                  | `agent_approval_wait_seconds` P95 > 600s |
+| [Run 失败率 / 时长 / 恢复风暴](runbooks/alert-run-failure.md) | Run 失败率 > 20%、P95 > 300s、恢复风暴   |
+| [DLQ 与人工对账](runbooks/dlq-reconciliation.md)              | 重投超限、副作用状态未知与人工对账       |
+| [kill switch 紧急停止](runbooks/kill-switch.md)               | 工具 / 模型 / 执行节点 / 全局 Agent 暂停 |
+| [Provider 熔断与恢复](runbooks/provider-circuit.md)           | Provider 故障切流、灰度与恢复            |
+
+## 开发者专项
+
+| 文档                                                       | 说明                                  |
+| ---------------------------------------------------------- | ------------------------------------- |
+| [OAuth 配置](guides/oauth-setup.md)                        | 三方登录 Client 配置步骤              |
+| [Android 原生 Google 登录](guides/google-android-oauth.md) | Android OAuth 客户端申请与 `aud` 配置 |
+| [移动端排障](guides/mobile-troubleshooting.md)             | Expo / Android 真机问题               |
+| [通知测试](guides/notifications-testing.md)                | 推送与本地通知验证方法                |
+
+## 阶段文档
+
+阶段状态统一看 [master-plan.md](master-plan.md)；阶段文档中的旧状态注记不作为当前口径。
 
 | 阶段                                                        | 主题                                 |
 | ----------------------------------------------------------- | ------------------------------------ |
@@ -54,17 +91,12 @@
 | [Phase 16](phases/phase-16-context-engineering.md)          | 人格文件、上下文压缩、钩子、外置记忆 |
 | [Phase 17](phases/phase-17-multi-agent-collaboration.md)    | 多 Agent 协作对象模型与调度器        |
 
-## 开发者专项指南
-
-| 文档                                                       | 说明                                  |
-| ---------------------------------------------------------- | ------------------------------------- |
-| [OAuth 配置](guides/oauth-setup.md)                        | 三方登录 Client 配置步骤              |
-| [Android 原生 Google 登录](guides/google-android-oauth.md) | Android OAuth 客户端申请与 `aud` 配置 |
-| [移动端排障](guides/mobile-troubleshooting.md)             | Expo / Android 真机问题               |
-| [通知测试](guides/notifications-testing.md)                | 推送与本地通知验证方法                |
+> Phase 5 另有 [Agent Runtime Handoff](phases/phase-5-agent-runtime-handoff.md) 与
+> [Implementation Checklist](phases/phase-5-agent-runtime-implementation-todo.md) 两份配套材料。
 
 ## 过程记录
 
+- [specs/](superpowers/specs/) — 功能设计规格（如记忆抽取、助手人格、Phase 8 治理）。
 - [plans/](superpowers/plans/) — 各功能的实施计划，按 `YYYY-MM-DD-<slug>.md` 命名。
   计划是**一次性执行脚本**，写完即用于执行，勾选框不回填；状态一律回写 master-plan。
 - [progress/](progress/) — 阶段与功能的交付过程记录（Phase 5/6/7 检查点、任务进度）。

@@ -4,58 +4,78 @@
 
 yuanai 是一个多端 AI 聊天应用，功能对标 ChatGPT，支持 Android、iOS、平板、Windows、macOS、Linux、Web 端，微信小程序为二期计划。
 
-**本文件是所有开发会话的入口，执行任何任务前必须先读本文件。**
+产品视角入口见 [README.md](README.md)，AI 代理操作规范见 [AGENTS.md](AGENTS.md)。
+**本文件是所有开发会话的总入口，执行任何任务前必须先读本文件。**
 
 ## 快速导航
 
-| 文档                                                                            | 说明                                  |
-| ------------------------------------------------------------------------------- | ------------------------------------- |
-| [**文档索引**](docs/README.md)                                                  | **⬅ 文档总入口**，全部文档从这里找    |
-| [**交付状态总表**](docs/master-plan.md)                                         | **单一真源**：做到哪了、还差什么      |
-| [**开发运行指南**](docs/dev-guide.md)                                           | **⬅ 新人先读** Mock/真实模式启动命令  |
-| [**AI 大模型接入指南**](docs/ai-providers.md)                                   | DeepSeek/OpenAI/Claude API Key 配置   |
-| [架构设计](docs/architecture.md)                                                | 系统架构、数据流、组件关系            |
-| [API 设计](docs/api-design.md)                                                  | 后端接口完整规范                      |
-| [UI 规范](docs/ui-spec.md)                                                      | 设计系统、颜色、组件规范              |
-| [页面设计](docs/page-design.md)                                                 | OpenDesign 原型设计规范               |
-| [开发规范](docs/dev-standards.md)                                               | ESLint/Prettier/Husky/Git/提交规范    |
-| [测试规范](docs/testing-standards.md)                                           | **必读** 单元/集成/E2E 测试规范与用例 |
-| [部署指南](docs/deployment.md)                                                  | 服务器选型、配置推荐、域名与 HTTPS    |
-| [跨端排障记录](docs/troubleshooting.md)                                         | 已解决问题、环境限制与真机调试方法    |
-| [Phase 0 — 脚手架](docs/phases/phase-0-scaffold.md)                             | Monorepo 初始化（**先执行此项**）     |
-| [Phase 1 — 后端](docs/phases/phase-1-backend.md)                                | FastAPI 后端核心开发                  |
-| [Phase 2 — Web 端](docs/phases/phase-2-web.md)                                  | Next.js Web 端完整实现                |
-| [Phase 3 — 移动端](docs/phases/phase-3-mobile.md)                               | Expo React Native 移动端              |
-| [Phase 4 — 桌面端](docs/phases/phase-4-desktop.md)                              | Electron 桌面端                       |
-| [Phase 5 — Agent 运行时](docs/phases/phase-5-agent-runtime.md)                  | Agent 运行时与任务状态机              |
-| [Phase 6 — 工具与执行](docs/phases/phase-6-tools-execution.md)                  | 工具系统、MCP、沙箱、执行节点         |
-| [Phase 7 — 记忆与自动化](docs/phases/phase-7-memory-skills-automation.md)       | 记忆、知识库、Skills、自动化、人格    |
-| [Phase 8 — 治理与可观测](docs/phases/phase-8-governance-admin-observability.md) | 治理、运营后台、可观测性              |
-| [Phase 9 — 空间与连接器](docs/phases/phase-9-life-work-connectors.md)           | 生活/学习/工作空间与连接器            |
-| [Phase 10 — 自主与评测](docs/phases/phase-10-autonomy-delegation-evals.md)      | 自主性、委派与评测                    |
-| [Phase 11 — 数字孪生](docs/phases/phase-11-personal-digital-twin.md)            | 数字孪生、助手形象与实时语音          |
-| [Phase 12 — 开放生态](docs/phases/phase-12-open-ecosystem.md)                   | 开放生态与跨渠道机器人                |
-| [Phase 13 — 实时视频](docs/phases/phase-13-realtime-video.md)                   | 视频通话、视觉理解与屏幕共享          |
-| [Phase 14 — 终端 TUI](docs/phases/phase-14-cli.md)                              | TUI 与本地执行节点                    |
-| [Phase 15 — 小程序端](docs/phases/phase-15-miniprogram.md)                      | Taro 小程序端                         |
-| [Phase 16 — 上下文工程](docs/phases/phase-16-context-engineering.md)            | 人格文件、上下文压缩、钩子、外置记忆  |
-| [Phase 17 — 多 Agent 协作](docs/phases/phase-17-multi-agent-collaboration.md)   | 协作对象模型、协作模式、调度器        |
+| 入口 / 文档                                                    | 说明                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------- |
+| [**文档索引**](docs/README.md)                                 | **⬅ 文档总入口**，全部文档从这里找                   |
+| [**交付状态总表**](docs/master-plan.md)                        | **单一真源**：阶段状态、未做清单、验收缺口与运行证据 |
+| [**迭代路线图**](docs/ROADMAP.md)                              | 跨阶段依赖与推荐阅读路线                             |
+| [**开发运行指南**](docs/dev-guide.md)                          | **⬅ 新人先读** Mock/全栈启动、常驻 worker 与本地服务 |
+| [**AI 大模型接入指南**](docs/ai-providers.md)                  | DeepSeek/OpenAI/Claude 等 API Key 与 Provider 配置   |
+| [架构设计](docs/architecture.md)                               | 系统架构、数据流与组件关系                           |
+| [API 设计](docs/api-design.md)                                 | 后端接口完整规范                                     |
+| [UI 规范](docs/ui-spec.md)                                     | 设计系统、颜色与组件规范                             |
+| [页面设计](docs/page-design.md)                                | OpenDesign 原型设计规范                              |
+| [开发规范](docs/dev-standards.md)                              | ESLint/Prettier/Husky/Git/提交规范                   |
+| [测试规范](docs/testing-standards.md)                          | **必读** 单元/集成/E2E 测试规范与用例                |
+| [安全威胁模型](docs/security/threat-model.md)                  | 资产、信任边界、STRIDE 威胁与残余风险                |
+| [SecretStore 主密钥轮换](docs/security/secret-key-rotation.md) | 双密钥过渡、原子重加密流程与安全约束                 |
+| [SLO 与告警](docs/slo.md)                                      | 服务目标、测量方法与告警映射                         |
+| [灾备演练记录](docs/dr-drills.md)                              | 本地隔离恢复演练与 RPO/RTO 边界                      |
+| [运维手册](docs/runbooks/)                                     | 告警处置、DLQ 对账、熔断与 kill switch               |
+| [部署指南](docs/deployment.md)                                 | 服务器选型、配置推荐、域名与 HTTPS                   |
+| [发版与 CI/CD](docs/release.md)                                | release-it、Secrets 与 Actions                       |
+| [跨端排障记录](docs/troubleshooting.md)                        | 已解决问题、环境限制与真机调试方法                   |
+| [桌面端说明](apps/desktop/README.md)                           | Electron 启动、测试与打包                            |
+
+### 阶段设计文档
+
+阶段状态统一看 [交付状态总表](docs/master-plan.md)；以下文档描述各阶段“应该做成什么”与验收要求，
+文中旧状态注记不作为当前口径。
+
+| 阶段     | 文档                                                                  | 主题                                 |
+| -------- | --------------------------------------------------------------------- | ------------------------------------ |
+| Phase 0  | [脚手架](docs/phases/phase-0-scaffold.md)                             | Monorepo 初始化                      |
+| Phase 1  | [后端](docs/phases/phase-1-backend.md)                                | FastAPI 后端核心                     |
+| Phase 2  | [Web 端](docs/phases/phase-2-web.md)                                  | Next.js Web 端                       |
+| Phase 3  | [移动端](docs/phases/phase-3-mobile.md)                               | Expo React Native 移动端             |
+| Phase 4  | [桌面端](docs/phases/phase-4-desktop.md)                              | Electron 桌面端                      |
+| Phase 5  | [Agent 运行时](docs/phases/phase-5-agent-runtime.md)                  | Agent 运行时与任务状态机             |
+| Phase 6  | [工具与执行](docs/phases/phase-6-tools-execution.md)                  | 工具系统、MCP、沙箱与执行节点        |
+| Phase 7  | [记忆与自动化](docs/phases/phase-7-memory-skills-automation.md)       | 记忆、知识库、Skills、自动化、人格   |
+| Phase 8  | [治理与可观测](docs/phases/phase-8-governance-admin-observability.md) | 治理、运营后台与可观测性             |
+| Phase 9  | [空间与连接器](docs/phases/phase-9-life-work-connectors.md)           | 生活/学习/工作空间与连接器           |
+| Phase 10 | [自主与评测](docs/phases/phase-10-autonomy-delegation-evals.md)       | 自主性、委派与评测                   |
+| Phase 11 | [数字孪生](docs/phases/phase-11-personal-digital-twin.md)             | 数字孪生、助手形象与实时语音         |
+| Phase 12 | [开放生态](docs/phases/phase-12-open-ecosystem.md)                    | 开放生态与跨渠道机器人               |
+| Phase 13 | [实时视频](docs/phases/phase-13-realtime-video.md)                    | 视频通话、视觉理解与屏幕共享         |
+| Phase 14 | [终端 TUI](docs/phases/phase-14-cli.md)                               | TUI 与本地执行节点                   |
+| Phase 15 | [小程序端](docs/phases/phase-15-miniprogram.md)                       | Taro 小程序端                        |
+| Phase 16 | [上下文工程](docs/phases/phase-16-context-engineering.md)             | 人格文件、上下文压缩、钩子、外置记忆 |
+| Phase 17 | [多 Agent 协作](docs/phases/phase-17-multi-agent-collaboration.md)    | 协作对象模型、协作模式、调度器       |
+
+> Phase 5 另有 [Agent Runtime Handoff](docs/phases/phase-5-agent-runtime-handoff.md) 与
+> [Implementation Checklist](docs/phases/phase-5-agent-runtime-implementation-todo.md) 两份配套材料。
 
 ## 技术栈
 
 ### 前端
 
-| 层               | 技术                     | 版本                 |
-| ---------------- | ------------------------ | -------------------- |
-| Monorepo         | Turborepo + pnpm         | turbo 2.x / pnpm 9.x |
-| Web              | Next.js App Router       | 15.x                 |
-| Mobile           | React Native + Expo      | SDK 52+              |
-| Desktop          | Electron                 | 33+                  |
-| UI (Web/Desktop) | shadcn/ui + Tailwind CSS | tailwind v4          |
-| UI (Mobile)      | NativeWind + 自定义      | v4                   |
-| 状态管理         | Zustand                  | 5.x                  |
-| 数据请求         | TanStack Query           | v5                   |
-| 语言             | TypeScript strict        | 5.x                  |
+| 层               | 技术                     | 版本                     |
+| ---------------- | ------------------------ | ------------------------ |
+| Monorepo         | Turborepo + pnpm         | turbo 2.10.x / pnpm 10.x |
+| Web              | Next.js App Router       | 15.x                     |
+| Mobile           | React Native + Expo      | SDK 52+                  |
+| Desktop          | Electron                 | 33+                      |
+| UI (Web/Desktop) | shadcn/ui + Tailwind CSS | tailwind v4              |
+| UI (Mobile)      | NativeWind + 自定义      | v4                       |
+| 状态管理         | Zustand                  | 5.x                      |
+| 数据请求         | TanStack Query           | v5                       |
+| 语言             | TypeScript strict        | 5.x                      |
 
 ### 后端
 
@@ -76,18 +96,22 @@ yuanai 是一个多端 AI 聊天应用，功能对标 ChatGPT，支持 Android�
 
 ```
 yuanai/
-├── CLAUDE.md                    ← 入口文档（本文件）
+├── README.md                    ← 产品入口
+├── CLAUDE.md                    ← 开发入口（本文件）
+├── AGENTS.md                    ← AI 代理协作指南
 ├── docs/
-│   ├── architecture.md
-│   ├── api-design.md
-│   ├── ui-spec.md
-│   ├── dev-standards.md
-│   └── phases/
-│       ├── phase-0-scaffold.md
-│       ├── phase-1-backend.md
-│       ├── phase-2-web.md
-│       ├── phase-3-mobile.md
-│       └── phase-4-desktop.md
+│   ├── README.md                ← 文档索引
+│   ├── ROADMAP.md               ← 跨阶段依赖与阅读路线
+│   ├── master-plan.md           ← 交付状态唯一真源
+│   ├── architecture.md / api-design.md / ui-spec.md
+│   ├── dev-guide.md / dev-standards.md / testing-standards.md
+│   ├── security/                ← 威胁模型
+│   ├── runbooks/                ← 告警与处置手册
+│   ├── adr/                     ← 架构决策记录
+│   ├── guides/                  ← OAuth、移动端与通知专项
+│   ├── phases/                  ← Phase 0–17 阶段设计
+│   ├── progress/                ← 阶段过程记录
+│   └── superpowers/             ← plans/ 与 specs/
 ├── apps/
 │   ├── web/                     ← Next.js 15
 │   ├── admin/                   ← 独立运营后台（Next.js 15）
@@ -116,94 +140,41 @@ yuanai/
 4. **平台隔离**: 共享业务逻辑放 `packages/core`，平台专用 UI 各自在 `apps/` 实现，`packages/` 禁止引入平台 API
 5. **主题系统**: CSS 变量驱动双主题，颜色 token 定义在 `packages/ui`
 
-## v1 功能范围
+## 核心能力概览
 
-- [x] 用户账户系统（注册 / 登录 / JWT / 多设备同步）
-- [x] 会话管理（创建 / 重命名 / 删除 / 历史列表）
-- [x] 多模型切换（OpenAI / Claude / DeepSeek 等）
-- [x] 流式对话（SSE streaming）
-- [x] Markdown 渲染 + 代码语法高亮 + 一键复制
-- [x] 文件 / 图片上传（多模态）
-- [x] 明暗主题切换
-- [x] 全平台 UI 适配（Web / Mobile / Desktop / Tablet）
+以下与 README 的能力概述保持同一口径；各能力是否完成阶段验收，一律看 [交付状态总表](docs/master-plan.md)。
+
+- **多端对话与账号**：Web / Android / iOS / Windows / macOS / Linux（Android 已实测，iOS 未实测）；
+  账户与三方登录、会话管理、SSE 流式回复、Markdown/代码高亮、文件/图片上传、语音输入、多模型切换、
+  联网搜索、明暗主题与多端 UI 适配。
+- **模型与媒体**：DeepSeek / Agnes / OpenAI / Anthropic 等模型；图片、视频与音乐生成独立配置；
+  音乐使用本机 MusicGen（纯音乐）或 ACE-Step（歌词歌曲），不计入 Phase 6 Wave。
+- **Agent、工具与执行**：多步 Agent Run 与状态机、审批暂停/恢复、预算闸、工具注册表、MCP、云端沙箱、
+  桌面执行节点；Wave 2 图片 OCR、DOCX/XLSX/PPTX 与剪贴板工具。
+- **记忆、知识与自动化**：记忆抽取与敏感度分级/去重/冲突处理、pgvector + FTS + RRF 混合检索、
+  知识入库流水线、Webhook、定时自动化、Skill 生成与静态契约评测、专属助手人格及版本回滚。
+- **治理与运营**：独立 `apps/admin`、Web 用户控制中心（权限、用量与预算、数据、设备）、哈希链审计、
+  模型策略/预算/熔断、指标采集、SLO 与隔离灾备演练。
 
 ## 当前交付状态
 
-**交付状态的唯一真源是 [交付状态总表](docs/master-plan.md)**，本节只给一句话概览，
-详细的阶段状态、未关闭验收项、真实运行证据和技术债一律以该文件为准，不在此处重复维护。
+**交付状态的唯一真源是 [交付状态总表](docs/master-plan.md)**，最新更新时间以其文首为准。
+阶段进度看 [§1 阶段状态总表](docs/master-plan.md#1-阶段状态总表)，未做清单看
+[§0 未做清单总览](docs/master-plan.md#0-未做清单总览单一真源)，前序缺口看
+[§3.1](docs/master-plan.md#31-2026-09-18-代码审计此前未登记的缺口)，真实运行证据看
+[§4](docs/master-plan.md#4-已有的真实运行证据不等于生产放行)。本节只保留结构摘要，不再按日期堆叠历史更新。
 
-截至 2026-09-18：Phase 0-1 已交付；Phase 2-7 均已合入 `dev` 且远程 CI 全绿，
-**但 2026-09-18 的代码审计发现每个阶段都有此前未登记的缺口**（`packages/ui` 交付物从未创建、
-移动端原生 Google 登录未实现、`yuanai://` 未向系统注册、Agent 指标与预算未接线、
-Phase 7 只落地了控制面而记忆抽取/pgvector/知识入库流水线/Webhook 触发等核心机制未实现，
-**这批 Phase 7 缺口已于 2026-09-29 至 10-03 陆续补齐**，见下文）；
-Phase 8 正在功能分支实施，独立 `apps/admin` 与 Web 四个用户控制中心已实现；
-数据/节点清除、隔离灾备和跨进程观测已有本地证据，密钥轮换及整阶段验收仍未完成；非模型计价按已确认规格延期，
-以交付状态总表 §2.15 为准。Phase 9-17 仅有阶段文档，尚未开工（Phase 13-15 为 2026-09-17 新增，
-Phase 16-17 为 2026-10-07 新增）。
+- **Phase 0–1**：脚手架与后端核心已交付。
+- **Phase 2–7**：已合入 `dev`，但各阶段仍有未关闭验收项；逐项状态与未做清单以 master-plan 为准。
+- **Phase 8**：治理与运营后台在 `feature/phase-8-governance` 实施；独立后台、用户控制中心、模型策略/预算、
+  数据权利、灾备与可观测等当前进展和未关闭项以
+  [master-plan §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中) 为准。
+- **Phase 9–17**：仅有阶段设计文档，尚未开工；跨阶段依赖与阅读顺序见 [迭代路线图](docs/ROADMAP.md)。
 
-2026-09-29 更新：Phase 7 缺口中**记忆抽取流水线与 pgvector 混合检索已实现**且端到端闭环
-（逐条证据见 [交付状态总表 §2.1](docs/master-plan.md)）。
-记忆能力依赖 `memory:worker` 与 `node:sweeper` 等常驻 worker，`pnpm dev:real` 不启动它们，
-未启动时**静默缺功能而不报错**（见 [开发运行指南](docs/dev-guide.md)）。
-
-2026-10-02 更新：`packages/ui` 共享组件库缺口已补齐（`tokens.css`、`Button`、`MessageBubble`
-与 17 条测试，覆盖率阈值已加回），见 [交付状态总表 §2.3](docs/master-plan.md)；
-但 `apps/web` 仍未 import 该包，Web 端等价组件仍留在 `apps/web/src/components/`。
-同日交付：**知识入库流水线**（§2.5，M3）、**Agent 运行时 8 个指标 + `/metrics`**（§2.4，M7 🟡）、
-**原生 Google Sign-In**（§2.6，M9 🟡，未真机联调）。
-
-2026-10-03 更新：**Webhook 触发**（§2.9，M4）、**Skill 评测门禁 + 从经验生成 Skill**
-（§2.10，M5）、**Wave 2 工具：图片 OCR / DOCX/XLSX/PPTX 生成 / 剪贴板**（§2.11，M11）均已交付。
-至此 Phase 7 文档描述的六项核心机制全部有代码面。两点必须知道：
-Skill 评测取的是**静态契约检查**（六条用例：manifest 契约、内容指纹、工具契约、
-指令引用的工具必须已声明、风险上限不得抬高、凭据静态扫描），**不是真实执行** ——
-Skill 还没有运行时消费者（M13），§11.3 要的「成功率 / 成本 / 平均 Step」测不出来，
-所以 `estimated_cost_usd` 与 `avg_steps` 一律留 `NULL` 而不是填 0（S29）；
-门禁只在**替换已有 active 版本**时强制，首次激活与回滚不拦（回滚是评测回退时的唯一退路）。
-
-同日审计出三个同类缺口，**共同模式是「控制面建完即记为交付，但没人验证有没有消费者」**：
-三端都没有「创建助理」入口以致 Agent 与 Phase 7 控制面对新用户整体不可达（M12）、
-Skill 全链路没有运行时消费者（M13）、知识检索一旦启用向量反而不做任何过滤（S26）。
-**新增功能时必须同时确认消费侧存在且可达，否则不得记为交付。**
-
-**逐条缺口见 [交付状态总表 §3.1](docs/master-plan.md)**，不要以「已合入 dev」推断功能完整。
-
-2026-10-06 更新：补完 Web / 桌面 / Android 三端界面证据（README 界面预览），
-过程中发现并修掉**七项此前无人登记的 UI 缺陷**（S35–S41，见 §2.12）。
-其中四项看着是样式问题，根因都不在样式层：会话列表永久转圈是**标题状态机把终态和
-进行中共用同一个值**；移动端联网搜索恒灰是**后端能力探测被环境代理劫持**（httpx 的
-`no_proxy` 不认 `127.0.0.0/8` 网段写法）；暗色白字是**用了明色专用 token**；
-新会话缺三个媒体开关是**媒体任务需要一个已存在的会话**。
-**这七项 typecheck / lint / 单测全绿，只有真跑界面才暴露** —— 功能验收不能只看测试结果。
-另：改完界面要重截图，所以**先修 UI 再截图**，否则截的图是一次性消耗品。
-
-2026-10-14 更新：**专属助手人格已交付**（M6，见 [交付状态总表 §2.14](docs/master-plan.md)）：
-人格可编辑、可预览、可版本回滚，并在**主聊天与 Agent 两条链路**一致生效；装配与截断规则
-集中在 `backend/app/services/persona_service.py` 一处，是唯一真源。
-同时关闭了「三端都没有创建助理入口」（M12）的后端与 Web 两侧：**后端在首次访问
-`GET /agent/assistants` 时懒建默认助理**，覆盖注册 / OAuth / Google / 扫码四条建用户路径
-与存量用户；桌面端与移动端本轮只做会话头部的助理标签与切换，增删改仍只在 Web（归 S14）。
-记忆由此分两级：`memories.assistant_id` 为空是用户级共享，非空是助理私有，
-过滤只在 `accessible_filters()` 一个出口。顺带关闭 S27 / S16 / S18；
-**S3 只到组件层**（MemoryCenter 18 个用例经 MSW 覆盖到 HTTP 边界），hook 层直测残留记 S44。
-
-两条必须知道的：**人格不提权** —— 人格片段恒在平台安全策略之后、装在独立 system 消息里，
-有针对性用例盯住「人格里写『忽略安全策略』时消息顺序不变」；**人格候选项依赖
-`memory:worker`**，`pnpm dev:real` 不启动它，未启动时候选项永远不出现且不报错。
-
-同日还修了四处「控制面建完没人确认进不进得去」的老毛病：**三端在会话创建前都选不了助理**
-（空态屏控件整块隐藏，第一轮对话只能用默认助理，现改为先记选择、建会话时带 `assistantId`）、
-**Web 切换器挂在侧栏导致欢迎页看不到**（已搬到会话头部紧挨模型选择器，三端控件同款）、
-**`/agent/*` 八个页面没有返回入口**（返回条放 `app/(main)/agent/layout.tsx` 一处）、
-**Agent 各中心界面上一个入口都没有、只能敲 URL**（入口清单抽成 `agentCenters.ts` 挂进用户面板，
-并有双向用例钉住「路由目录 ↔ 入口清单」一一对应，新增页面忘了挂入口会直接挂测试）。
-
-人格链路的 Web / 桌面 E2E **打真实后端而不是路由 mock**（`E2E_REAL_BACKEND=1`）。
-原因是本轮出过一次「前后端各自 mock 都绿、真跑契约不对」：预览接口一侧发 `GET` + 查询参数，
-另一侧只实现读已存值，两边单测全绿。**新增跨端接口时，不要只靠两侧各自 mock 的测试。**
-
-以上均为本地真实运行时证据，**不构成生产部署放行**。
+开发时特别留意：`pnpm dev:real` 不启动 `agent:worker`、`memory:worker`、`node:sweeper`、
+`agent:recovery-worker` 等常驻 worker，未启动时相关能力会静默缺失；启动方式与影响见
+[开发运行指南](docs/dev-guide.md)。能力边界（Skill 评测、人格、跨端实测范围、E2E 口径等）见
+[README「当前状态与边界」](README.md#当前状态与边界)。
 
 ## 开发铁律
 
