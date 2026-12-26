@@ -68,6 +68,14 @@ def initialize_bucket(values: dict[str, str]) -> None:
     client.close()
 
 
+def sentry_public_key(value: object) -> str:
+    """把 GlitchTip 的 UUID 公钥规范为 Sentry SDK 接受的 32 位十六进制。"""
+    public_key = str(value).replace("-", "").lower()
+    if re.fullmatch(r"[0-9a-f]{32}", public_key) is None:
+        raise RuntimeError("GlitchTip 返回了无效的项目公钥")
+    return public_key
+
+
 def initialize_glitchtip(values: dict[str, str]) -> None:
     """通过容器内 Django 管理接口创建合成项目，返回值只含本地摄入公钥。"""
     require_owned_service(values, "glitchtip")
@@ -113,9 +121,10 @@ print(json.dumps({'project_id':project.id, 'public_key':str(key.public_key)}))
     ]
     result = docker_command(values, *command)
     data = json.loads(result.stdout.strip().splitlines()[-1])
-    dsn = f"http://{data['public_key']}@127.0.0.1:3003/{data['project_id']}"
+    public_key = sentry_public_key(data["public_key"])
+    dsn = f"http://{public_key}@127.0.0.1:3003/{data['project_id']}"
     target = CONFIG.parent / "glitchtip.json"
-    target.write_text(json.dumps({**data, "dsn": dsn}, indent=2) + "\n")
+    target.write_text(json.dumps({**data, "public_key": public_key, "dsn": dsn}, indent=2) + "\n")
     os.chmod(target, 0o600)
 
 
