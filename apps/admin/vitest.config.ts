@@ -13,7 +13,15 @@ export default defineConfig({
       thresholds: { statements: 95, branches: 88, functions: 89, lines: 95 },
       reporter: ['text', 'lcov'],
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/**/*.test.{ts,tsx}', 'src/app/**/page.tsx', 'src/app/**/layout.tsx'],
+      // Next.js 框架入口由真实构建/浏览器验收覆盖，jsdom 单测只统计可调用模块。
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/app/**/page.tsx',
+        'src/app/**/layout.tsx',
+        'src/app/global-error.tsx',
+        'src/instrumentation.ts',
+        'src/instrumentation-client.ts',
+      ],
     },
   },
 })
