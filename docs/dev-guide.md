@@ -196,7 +196,9 @@ scripts 启动；异常采集分别设置后端 `SENTRY_DSN`、Web 与 Admin 的
 
 业务指标通过 OTLP 汇总 API 和 Worker；Prometheus 不重复计入兼容 `/metrics` 中的同名
 业务序列。四个版本化仪表盘加一个从现有文档生成的 Runbook 面板，覆盖运行、费用、HTTP、
-队列/基础设施及处置手册；五条告警自动加载。加载成功不代表通知已演练或生产 SLO 已达标。
+队列/基础设施及处置手册；五条告警自动加载。默认配置 `yuanai-local-webhook` 接收器与路由策略，
+探针通过 Grafana 接收器测试接口验证告警能投递到本地 `host.docker.internal:19100/yuanai-alerts`；
+这不代表真实告警规则触发、外部通知网关或生产 SLO 已达标。
 
 完整的本地合成探针使用独立 API 端口及隔离数据库：
 
@@ -209,7 +211,7 @@ pnpm observability:stop
 未指定 `--app-env` 时 exporter 指向专属探针环境。探针创建随机数据库、使用初始为空且
 带归属标记的专用 Redis 2 号库，启动 API、Agent Worker 和 Recovery Worker 三个进程；
 真实 Provider 凭据清空。它验证零预算等待、本人 API 解除限制、恢复入队、审批、工具执行、
-Langfuse 链路、指标/账本一致性、Grafana 配置及新增 GlitchTip 脱敏异常。
+Langfuse 链路、指标/账本一致性、Grafana 配置与本地 webhook 告警投递及新增 GlitchTip 脱敏异常。
 完成后只清理本轮进程、探针库、Redis 数据和临时凭据，保留可观测卷中的验收结果。
 报告在 `.codex/observability/probe-<标识>/report.json`；浏览器到 GlitchTip 的链路需另行验收。
 

@@ -26,6 +26,10 @@
 | 恢复风暴     | recovery > 5 / 10m     | S6       | runbooks/alert-run-failure    |
 | 预算异常拦截 | budget blocks > 10 / h | —        | runbooks/kill-switch          |
 
+本地观测栈还 provisioning 了默认 webhook 接收器 `yuanai-local-webhook`（`host.docker.internal:19100/yuanai-alerts`）
+及默认路由策略，供 `pnpm observability:probe` 验证接收器配置和本地投递；生产环境必须替换为真实告警网关，
+该本地测试不证明告警规则实际触发或生产告警送达。
+
 ## 3. 诚实性声明
 
 - S2（SSE 可用性）与 S3 的全量对账需要生产环境多实例与拨测，本地仅抽样验证机制存在；
