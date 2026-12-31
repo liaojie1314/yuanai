@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import type { JSX } from 'react'
 import { NextIntlClientProvider } from 'next-intl'
-import { getMessages } from 'next-intl/server'
+import { getLocale, getMessages } from 'next-intl/server'
 import MockProvider from '@/providers/MockProvider'
 import QueryProvider from '@/providers/QueryProvider'
 import { ServiceWorkerProvider } from '@/providers/ServiceWorkerProvider'
@@ -13,15 +13,16 @@ export const metadata: Metadata = {
   description: '多端 AI 聊天应用，支持 DeepSeek 与 Agnes 等多种模型',
 }
 
+/** 为全站提供当前语言资源和基础外壳。 */
 export default async function RootLayout({
   children,
 }: {
   readonly children: React.ReactNode
 }): Promise<JSX.Element> {
-  const messages = await getMessages()
+  const [locale, messages] = await Promise.all([getLocale(), getMessages()])
 
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <head>
         {/* 防止主题闪烁：在 hydration 前应用保存的主题 */}
         <script

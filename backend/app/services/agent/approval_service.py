@@ -8,6 +8,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from opentelemetry import trace
+from opentelemetry.trace import Link
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,8 @@ from app.core.metrics import AGENT_APPROVAL_WAIT_SECONDS
 from app.models.agent_run import AgentRun, AgentRunStatus, AgentStep, AgentStepKind, AgentStepStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.tool_runtime import ToolExecution, ToolExecutionStatus
+from app.observability.tracing import SPAN_APPROVAL_WAIT, extract_queue_context
+from app.services.governance import audit_service
 
 
 class ApprovalDecision(StrEnum):
@@ -120,6 +124,7 @@ class ApprovalService:
             run_id=run.id,
             step_id=step.id,
             user_id=run.user_id,
+            tenant_id=run.tenant_id,
             tool_name=tool_name,
             execution_location=execution_location,
             risk_level=ApprovalRiskLevel(risk_level),
@@ -135,12 +140,23 @@ class ApprovalService:
         if db is not None:
             db.add(request)
             await db.flush()
+            await audit_service.record(
+                db,
+                action="approval.create",
+                actor_user_id=run.user_id,
+                tenant_id=run.tenant_id,
+                resource_type="approval",
+                resource_id=str(request.id),
+                outcome="success",
+                detail={"tool": tool_name, "risk": request.risk_level.value},
+            )
         return request
 
     async def create_tool_request(
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_execution_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
@@ -158,6 +174,7 @@ class ApprovalService:
             step_id=None,
             tool_execution_id=tool_execution_id,
             user_id=user_id,
+            tenant_id=tenant_id,
             tool_name=tool_name,
             execution_location=execution_location,
             risk_level=ApprovalRiskLevel(risk_level),
@@ -171,6 +188,16 @@ class ApprovalService:
         self._memory[request.id] = request
         db.add(request)
         await db.flush()
+        await audit_service.record(
+            db,
+            action="approval.create",
+            actor_user_id=user_id,
+            tenant_id=tenant_id,
+            resource_type="approval",
+            resource_id=str(request.id),
+            outcome="success",
+            detail={"tool": tool_name, "risk": request.risk_level.value},
+        )
         return request
 
     async def decide(
@@ -210,6 +237,16 @@ class ApprovalService:
         _record_approval_wait(request, now)
         if db is not None:
             await db.flush()
+            await audit_service.record(
+                db,
+                action="approval.decide",
+                actor_user_id=user_id,
+                tenant_id=request.tenant_id,
+                resource_type="approval",
+                resource_id=str(request.id),
+                outcome="success",
+                detail={"decision": resolved.value, "tool": request.tool_name},
+            )
         return request
 
     async def approve(
@@ -382,6 +419,21 @@ class ApprovalService:
             raise ApprovalError("审批请求尚未形成可执行决定")
         if db is not None:
             await db.flush()
+        if request.created_at is not None and request.decided_at is not None:
+            current = trace.get_current_span().get_span_context()
+            waiting = trace.get_tracer(__name__).start_span(
+                SPAN_APPROVAL_WAIT,
+                context=extract_queue_context(run.trace_context),
+                links=[Link(current)] if current.is_valid else [],
+                start_time=int(request.created_at.timestamp() * 1_000_000_000),
+                attributes={
+                    "run_id": str(run.id),
+                    "approval_id": str(request.id),
+                    "tool": request.tool_name,
+                    "status": request.status.value,
+                },
+            )
+            waiting.end(end_time=int(request.decided_at.timestamp() * 1_000_000_000))
         return run
 
     async def submit_input(

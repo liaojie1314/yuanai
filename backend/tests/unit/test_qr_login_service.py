@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
 from app.models.user import User
 from app.schemas.qr_login import QRLoginCreateRequest, QRLoginExchangeRequest
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.qr_login_service import (
     QRLoginServiceError,
     approve_challenge,
@@ -79,6 +80,7 @@ async def test_only_approver_can_exchange_a_challenge_once(
         hashed_password="not-used-in-this-test",
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.commit()
 
     created = await create_challenge(

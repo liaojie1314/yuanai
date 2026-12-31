@@ -42,7 +42,7 @@ class AssistantUpdateRequest(AgentSchema):
     instructions: str | None = None
     default_model: str | None = Field(default=None, min_length=1, max_length=100)
     autonomy_level: AssistantAutonomyLevel | None = None
-    is_default: bool | None = None
+    is_default: bool = False
     disabled_memory_types: list[MemoryType] | None = None
 
 

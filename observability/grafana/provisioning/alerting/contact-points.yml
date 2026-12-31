@@ -1,0 +1,12 @@
+# 本地观测栈的告警接收器；生产部署应替换为实际告警网关。
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: yuanai-local-webhook
+    receivers:
+      - uid: yuanai-local-webhook
+        type: webhook
+        settings:
+          url: http://host.docker.internal:19100/yuanai-alerts
+          httpMethod: POST
+        disableResolveMessage: false

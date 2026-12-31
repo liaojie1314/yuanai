@@ -9,6 +9,7 @@ from app.models.agent_run import (
 )
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
 from app.models.assistant import Assistant, AssistantAutonomyLevel
+from app.models.audit import AuditEvent, AuditOutcome
 from app.models.automation import (
     Automation,
     AutomationRun,
@@ -18,8 +19,12 @@ from app.models.automation import (
     AutomationTriggerType,
     WebhookEndpoint,
 )
+from app.models.break_glass import BreakGlassRequest, BreakGlassStatus
+from app.models.budget import UserBudget
 from app.models.conversation import Conversation
+from app.models.data_rights import DataJob, DataRetention
 from app.models.expo_push_token import ExpoPushToken
+from app.models.feature_flag import FeatureFlag
 from app.models.file import File, MessageFile
 from app.models.knowledge import (
     IngestionJob,
@@ -43,6 +48,7 @@ from app.models.memory import (
     MemoryType,
 )
 from app.models.message import Message
+from app.models.model_config import CircuitState, ModelConfig, ModelPrice
 from app.models.persona import (
     AssistantPersona,
     AssistantPersonaVersion,
@@ -52,8 +58,10 @@ from app.models.persona import (
     PersonaTone,
     PersonaVerbosity,
 )
+from app.models.policy import PolicyScope, PolicyVersion
 from app.models.push_subscription import PushSubscription
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
+from app.models.safety_event import SafetyEvent, SafetySeverity
 from app.models.share import ConversationShare
 from app.models.skill import (
     Skill,
@@ -65,6 +73,7 @@ from app.models.skill import (
     SkillVersion,
     SkillVersionStatus,
 )
+from app.models.tenant import Tenant, TenantKind
 from app.models.tool_runtime import (
     Artifact,
     ArtifactKind,
@@ -85,6 +94,8 @@ from app.models.upload_session import FileUploadSession
 from app.models.user import User
 
 __all__ = [
+    "DataJob",
+    "DataRetention",
     "User",
     "Conversation",
     "Message",
@@ -161,4 +172,19 @@ __all__ = [
     "ArtifactKind",
     "McpServer",
     "McpServerStatus",
+    "Tenant",
+    "UserBudget",
+    "TenantKind",
+    "AuditEvent",
+    "AuditOutcome",
+    "BreakGlassRequest",
+    "BreakGlassStatus",
+    "CircuitState",
+    "FeatureFlag",
+    "ModelConfig",
+    "ModelPrice",
+    "PolicyScope",
+    "PolicyVersion",
+    "SafetyEvent",
+    "SafetySeverity",
 ]

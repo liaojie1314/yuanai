@@ -118,7 +118,7 @@ export default function SkillCenter(): JSX.Element {
   }
 
   // 候选的 manifest 与指令正文由后端生成且已自检过，直接提交为草稿即可；
-  // 点击这个按钮就是 phase-7 §7.3 要求的用户确认，之后仍要走验证与评测。
+  // 点击这个按钮表示用户确认，之后仍要走验证与评测。
   const acceptSuggestion = (suggestion: SkillSuggestion): void => {
     create.mutate({ manifest: suggestion.manifest, skillMd: suggestion.skillMd })
   }

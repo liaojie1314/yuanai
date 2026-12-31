@@ -27,8 +27,9 @@ from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.agent_run import AgentRun
+from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStatus
+from app.models.file import File
 from app.models.tool_runtime import (
     Artifact,
     ArtifactKind,
@@ -44,7 +45,9 @@ from app.models.tool_runtime import (
     ToolExecution,
     ToolExecutionStatus,
 )
+from app.models.user import User
 from app.services.agent.approval_service import ApprovalService, payload_hash, sanitize_arguments
+from app.services.governance import audit_service, flag_service, policy_service
 from app.services.secret_store import SecretStore, SecretStoreUnavailableError
 from app.services.storage_service import storage
 from app.services.tools.mcp_stdio import (
@@ -59,7 +62,9 @@ from app.services.tools.web_security import (
     resolve_public_url,
     validate_public_url,
 )
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
+from app.tools.builtin.cloud_tools import CLOUD_TOOL_BUILTINS
+from app.tools.builtin.content_generation import CONTENT_GENERATION_BUILTINS
 from app.tools.contracts import (
     ArtifactRef,
     Citation,
@@ -78,6 +83,14 @@ from app.tools.registry import ToolRegistry, validate_arguments_against_schema
 
 class ToolRuntimeError(RuntimeError):
     """Tool Runtime 可安全返回给 API 的领域错误。"""
+
+
+class ToolBudgetExceededError(ToolRuntimeError):
+    """绑定Run的工具Step因预算拒绝，调用者可映射到waiting_budget。"""
+
+    def __init__(self, scope: str) -> None:
+        super().__init__("TOOL_BUDGET_EXCEEDED")
+        self.scope = scope
 
 
 def parse_mcp_http_response(
@@ -333,6 +346,17 @@ def _artifact_kind(mime_type: str) -> ArtifactKind:
     return ArtifactKind.archive
 
 
+# 高风险工具等级：这类等级的调用除执行审计快照外还要进审计哈希链
+HIGH_RISK_TOOL_LEVELS = frozenset(
+    {
+        ToolRisk.external_side_effect,
+        ToolRisk.destructive,
+        ToolRisk.financial,
+        ToolRisk.privileged,
+    }
+)
+
+
 def catalog_item(spec: ToolSpec) -> dict[str, object]:
     """把内部 ToolSpec 转成不含 handler 的客户端目录项。"""
 
@@ -365,7 +389,7 @@ class ToolRuntimeService:
         mcp_transport: httpx.AsyncBaseTransport | None = None,
         secret_store: SecretStore | None = None,
     ) -> None:
-        self.registry = registry or build_phase6_registry()
+        self.registry = registry or build_agent_registry()
         self._mcp_transport = mcp_transport
         self._secret_store = secret_store
 
@@ -462,6 +486,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         execution_location: str,
@@ -470,6 +495,7 @@ class ToolRuntimeService:
         db: AsyncSession,
         node_id: uuid.UUID | None = None,
         connection_id: uuid.UUID | None = None,
+        policy_version_id: int | None = None,
     ) -> ToolExecution:
         """登记并执行手动工具请求，副作用工具保持等待审批。"""
         if run_id is not None:
@@ -482,14 +508,9 @@ class ToolRuntimeService:
             spec = self.registry.get_spec(tool_name)
         except ToolRegistrationError as error:
             raise ToolRuntimeError("TOOL_NOT_FOUND") from error
-        await self._validate_manual_connection(
-            user_id=user_id,
-            connection_id=connection_id,
-            required_scopes=spec.required_scopes,
-            db=db,
-        )
         execution = await self.create_execution(
             user_id=user_id,
+            tenant_id=tenant_id,
             tool_name=tool_name,
             arguments=arguments,
             execution_location=execution_location,
@@ -498,6 +519,8 @@ class ToolRuntimeService:
             node_id=node_id,
             idempotency_key=idempotency_key,
             connection_id=connection_id,
+            policy_version_id=policy_version_id,
+            use_current_policy=True,
         )
         if execution_location == "desktop":
             # 桌面任务由节点本地用户逐次确认，无需云端审批记录。
@@ -509,6 +532,7 @@ class ToolRuntimeService:
             execution.error_code = "TOOL_APPROVAL_REQUIRED"
             approval = await ApprovalService().create_tool_request(
                 user_id=user_id,
+                tenant_id=tenant_id,
                 tool_execution_id=execution.id,
                 tool_name=tool_name,
                 arguments=arguments,
@@ -522,32 +546,70 @@ class ToolRuntimeService:
         await db.refresh(execution)
         return execution
 
-    async def _validate_manual_connection(
+    async def _validate_tool_authorization(
         self,
         *,
-        user_id: uuid.UUID,
+        user: User,
+        spec: ToolSpec,
+        arguments: dict[str, object],
+        execution_location: str,
         connection_id: uuid.UUID | None,
-        required_scopes: set[str],
         db: AsyncSession,
     ) -> None:
-        """校验手动执行使用的当前租户连接及其 scope。"""
+        """回读连接状态，并只从平台资源归属证明内建工具的资源权限。"""
 
-        if connection_id is None:
-            if required_scopes:
-                raise ToolRuntimeError("TOOL_CONNECTION_SCOPE_REQUIRED")
-            return
-        connection = await db.scalar(
-            select(ToolConnection).where(
-                ToolConnection.id == connection_id,
-                ToolConnection.user_id == user_id,
-                ToolConnection.status == ToolConnectionStatus.active,
+        readers = {"files_read", "image_ocr"}
+        writers = {"files_write", "docx_write", "xlsx_write", "pptx_write"}
+        platform_tool = spec.name in readers | writers
+        if (
+            connection_id is not None or spec.required_scopes or platform_tool
+        ) and not user.is_active:
+            raise ToolRuntimeError("TOOL_USER_INACTIVE")
+        if connection_id is not None:
+            connection = await db.scalar(
+                select(ToolConnection)
+                .where(
+                    ToolConnection.id == connection_id,
+                    ToolConnection.user_id == user.id,
+                    ToolConnection.status == ToolConnectionStatus.active,
+                )
+                .execution_options(populate_existing=True)
             )
+            if connection is None:
+                raise ToolRuntimeError("TOOL_CONNECTION_NOT_AUTHORIZED")
+        if not spec.required_scopes and not platform_tool:
+            return
+        registration = next(
+            (
+                (builtin, handler)
+                for builtin, handler in (*CLOUD_TOOL_BUILTINS, *CONTENT_GENERATION_BUILTINS)
+                if builtin.name == spec.name and builtin.name in readers | writers
+            ),
+            None,
         )
-        if connection is None:
-            raise ToolRuntimeError("TOOL_CONNECTION_NOT_AUTHORIZED")
-        missing_scopes = required_scopes - set(connection.scopes or [])
-        if missing_scopes:
-            raise ToolRuntimeError("TOOL_CONNECTION_SCOPE_MISSING")
+        if (
+            registration is None
+            or execution_location != "cloud"
+            or spec != registration[0]
+            or not self.registry.matches_registration(*registration)
+            or spec.required_scopes
+            != ({"files.read"} if spec.name in readers else {"workspace.write"})
+        ):
+            raise ToolRuntimeError("TOOL_SCOPE_UNVERIFIED")
+        if spec.name in readers:
+            try:
+                file_id = uuid.UUID(str(arguments.get("file_id")))
+            except ValueError as error:
+                raise ToolRuntimeError("TOOL_RESOURCE_NOT_AUTHORIZED") from error
+            owned_file = await db.scalar(
+                select(File.id).where(
+                    File.id == file_id,
+                    File.user_id == user.id,
+                    File.tenant_id == user.tenant_id,
+                )
+            )
+            if owned_file is None:
+                raise ToolRuntimeError("TOOL_RESOURCE_NOT_AUTHORIZED")
 
     async def resume_approved_execution(
         self,
@@ -853,7 +915,9 @@ class ToolRuntimeService:
         """按租户读取 MCP Server。"""
 
         server = await db.scalar(
-            select(McpServer).where(McpServer.id == server_id, McpServer.user_id == user_id)
+            select(McpServer)
+            .where(McpServer.id == server_id, McpServer.user_id == user_id)
+            .execution_options(populate_existing=True)
         )
         if server is None:
             raise ToolRuntimeError("MCP_SERVER_NOT_FOUND")
@@ -1000,6 +1064,7 @@ class ToolRuntimeService:
         server_id: uuid.UUID,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         run_id: uuid.UUID | None = None,
@@ -1043,6 +1108,13 @@ class ToolRuntimeService:
             )
             if run is None:
                 raise ToolRuntimeError("AGENT_RUN_NOT_FOUND")
+        mcp_spec = ToolSpec(
+            name=tool_name,
+            description="已验证 MCP 工具",
+            input_schema=dict(input_schema),
+            risk_level=ToolRisk.read if read_only else ToolRisk.external_side_effect,
+            execution_location="cloud",
+        )
         connection = await self._mcp_connection(server, user_id=user_id, db=db)
         execution: ToolExecution | None = None
         if approval_id is not None:
@@ -1069,6 +1141,20 @@ class ToolRuntimeService:
                 raise ToolRuntimeError("MCP_EXECUTION_NOT_FOUND")
             if approval.status is not ApprovalStatus.approved:
                 raise ToolRuntimeError("MCP_APPROVAL_NOT_READY")
+            if run_id is not None and execution.run_id != run_id:
+                raise ToolRuntimeError("MCP_EXECUTION_RUN_MISMATCH")
+            policy = await self.check_governance(
+                db=db,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
+                execution_location="mcp_remote",
+                run_id=execution.run_id,
+                connection_id=connection.id if connection is not None else None,
+                versions=execution.policy_version_ids,
+                spec=mcp_spec,
+            )
             try:
                 await ApprovalService().authorize_execution(
                     approval.id,
@@ -1084,8 +1170,21 @@ class ToolRuntimeService:
             execution.error_code = None
             execution.error_message = None
         else:
+            policy = await self.check_governance(
+                db=db,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
+                execution_location="mcp_remote",
+                run_id=run_id,
+                connection_id=connection.id if connection is not None else None,
+                spec=mcp_spec,
+                use_current_policy=True,
+            )
             execution = ToolExecution(
                 user_id=user_id,
+                tenant_id=tenant_id,
                 run_id=run_id,
                 tool_name=tool_name,
                 tool_version="mcp-1.0.0",
@@ -1098,6 +1197,8 @@ class ToolRuntimeService:
                 arguments_hash=payload_hash(validated_arguments),
                 status=ToolExecutionStatus.queued,
                 artifact_ids=[],
+                policy_version_ids=policy.source_version_ids,
+                policy_version_id=next(reversed(policy.source_version_ids.values()), None),
             )
             db.add(execution)
             await db.flush()
@@ -1107,6 +1208,7 @@ class ToolRuntimeService:
                 execution.error_message = "MCP 工具未声明只读，需要审批"
                 approval = await ApprovalService().create_tool_request(
                     user_id=user_id,
+                    tenant_id=tenant_id,
                     tool_execution_id=execution.id,
                     tool_name=tool_name,
                     arguments=validated_arguments,
@@ -1120,6 +1222,18 @@ class ToolRuntimeService:
                 await db.refresh(execution)
                 return execution
 
+        await self.check_governance(
+            db=db,
+            user_id=user_id,
+            tenant_id=tenant_id,
+            tool_name=tool_name,
+            arguments={**validated_arguments, "endpoint_url": server.endpoint_url},
+            execution_location="mcp_remote",
+            run_id=execution.run_id,
+            connection_id=connection.id if connection is not None else None,
+            versions=execution.policy_version_ids,
+            spec=mcp_spec,
+        )
         try:
             payload_value: dict[str, object]
             if server.transport == "stdio":
@@ -1309,10 +1423,147 @@ class ToolRuntimeService:
             trust_env=False,
         )
 
+    async def check_governance(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        tool_name: str,
+        arguments: dict[str, object],
+        execution_location: str,
+        run_id: uuid.UUID | None = None,
+        node_id: uuid.UUID | None = None,
+        connection_id: uuid.UUID | None = None,
+        versions: dict[str, int] | None = None,
+        spec: ToolSpec | None = None,
+        use_current_policy: bool = False,
+    ) -> policy_service.EffectivePolicy:
+        """统一拒绝开关与不可审批的策略禁令，覆盖手动、恢复及节点投递。"""
+        user = await db.get(User, user_id, populate_existing=True)
+        if user is None or user.tenant_id != tenant_id:
+            raise ToolRuntimeError("TOOL_TENANT_MISMATCH")
+        client_version: str | None = None
+        if node_id is not None:
+            node = await db.scalar(
+                select(ExecutionNode)
+                .where(
+                    ExecutionNode.id == node_id,
+                    ExecutionNode.user_id == user_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+            if node is None:
+                raise ToolRuntimeError("EXECUTION_NODE_NOT_FOUND")
+            client_version = node.app_version
+        code: str | None = None
+        if await flag_service.agent_paused(db, user):
+            code = "AGENT_PAUSED"
+        elif await flag_service.is_tool_disabled(db, tool_name, user, client_version):
+            code = "TOOL_KILLED"
+        elif node_id is not None and await flag_service.enabled(
+            db, f"node.{node_id}.disabled", user, client_version
+        ):
+            code = "NODE_KILLED"
+        if code is not None:
+            await flag_service.record_denial(
+                db,
+                kind="kill_switch",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=code,
+            )
+            raise ToolRuntimeError(code)
+        try:
+            run: AgentRun | None = None
+            if run_id is not None:
+                run = await db.get(AgentRun, run_id)
+                if run is None or run.user_id != user_id or run.tenant_id != tenant_id:
+                    raise ValueError("POLICY_RUN_INVALID")
+                if use_current_policy and run.status in {
+                    AgentRunStatus.succeeded,
+                    AgentRunStatus.failed,
+                    AgentRunStatus.cancelled,
+                }:
+                    raise ValueError("TOOL_RUN_NOT_EXECUTABLE")
+            if versions is not None:
+                policy = await policy_service.resolve_versions(
+                    db, versions, tenant_id, user_id, run.assistant_id if run else None
+                )
+            elif run is not None and not use_current_policy:
+                policy = await policy_service.for_run(db, run)
+            else:
+                policy = await policy_service.resolve(
+                    db, tenant_id, user_id, run.assistant_id if run else None
+                )
+        except ValueError as error:
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=str(error),
+            )
+            raise ToolRuntimeError(str(error)) from error
+        spec = spec or self.registry.get_spec(tool_name)
+        try:
+            if spec.name != tool_name:
+                raise ToolRuntimeError("TOOL_SCOPE_UNVERIFIED")
+            await self._validate_tool_authorization(
+                user=user,
+                spec=spec,
+                arguments=arguments,
+                execution_location=execution_location,
+                connection_id=connection_id,
+                db=db,
+            )
+        except ToolRuntimeError as error:
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=str(error),
+            )
+            raise
+        allowed, code = policy_service.tool_decision(spec, policy, arguments, execution_location)
+        if not allowed and code != "TOOL_APPROVAL_REQUIRED":
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=user,
+                subject_type="tool",
+                subject_id=tool_name,
+                code=code or "TOOL_DENIED",
+            )
+            raise ToolRuntimeError(code or "TOOL_DENIED")
+        if run is not None:
+            from app.services.governance import budget_service
+
+            try:
+                await budget_service.check_step_budget(
+                    db, user, run, policy=policy, emit_events=False
+                )
+            except budget_service.BudgetExceededError as error:
+                await flag_service.record_denial(
+                    db,
+                    kind="budget_exceeded",
+                    user=user,
+                    subject_type="tool",
+                    subject_id=tool_name,
+                    code=error.scope,
+                )
+                raise ToolBudgetExceededError(error.scope) from error
+        return policy
+
     async def create_execution(
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         tool_name: str,
         arguments: dict[str, object],
         execution_location: str,
@@ -1322,6 +1573,8 @@ class ToolRuntimeService:
         node_id: uuid.UUID | None = None,
         idempotency_key: str | None = None,
         connection_id: uuid.UUID | None = None,
+        policy_version_id: int | None = None,
+        use_current_policy: bool = False,
     ) -> ToolExecution:
         """校验工具并创建 queued 审计记录；不执行未授权的位置。"""
 
@@ -1336,6 +1589,31 @@ class ToolRuntimeService:
             raise ToolRuntimeError("EXECUTION_LOCATION_INVALID")
         if spec.execution_location != "either" and execution_location != spec.execution_location:
             raise ToolRuntimeError("EXECUTION_LOCATION_NOT_ALLOWED")
+        policy = await self.check_governance(
+            db=db,
+            user_id=user_id,
+            tenant_id=tenant_id,
+            tool_name=tool_name,
+            arguments=validated_arguments,
+            execution_location=execution_location,
+            run_id=run_id,
+            node_id=node_id,
+            connection_id=connection_id,
+            use_current_policy=use_current_policy,
+        )
+        if (
+            policy_version_id is not None
+            and policy_version_id not in policy.source_version_ids.values()
+        ):
+            await flag_service.record_denial(
+                db,
+                kind="policy_denied",
+                user=await db.get(User, user_id),
+                subject_type="tool",
+                subject_id=tool_name,
+                code="POLICY_VERSION_INVALID",
+            )
+            raise ToolRuntimeError("POLICY_VERSION_INVALID")
         node: ExecutionNode | None = None
         if execution_location == "desktop":
             if node_id is None:
@@ -1357,11 +1635,19 @@ class ToolRuntimeService:
             if existing is not None:
                 if existing.arguments_hash != argument_hash:
                     raise ToolRuntimeError("TOOL_IDEMPOTENCY_CONFLICT")
-                if existing.node_id != node_id or existing.execution_location != execution_location:
+                if (
+                    existing.node_id != node_id
+                    or existing.execution_location != execution_location
+                    or existing.connection_id != connection_id
+                    or existing.tenant_id != tenant_id
+                    or existing.tool_name != tool_name
+                    or existing.tool_version != spec.version
+                ):
                     raise ToolRuntimeError("TOOL_IDEMPOTENCY_CONFLICT")
                 return existing
         execution = ToolExecution(
             user_id=user_id,
+            tenant_id=tenant_id,
             run_id=run_id,
             step_id=step_id,
             tool_name=tool_name,
@@ -1374,6 +1660,8 @@ class ToolRuntimeService:
             arguments_hash=argument_hash,
             idempotency_key=idempotency_key,
             connection_id=connection_id,
+            policy_version_id=next(reversed(policy.source_version_ids.values()), None),
+            policy_version_ids=policy.source_version_ids,
             node_id=node.id if node is not None else None,
             status=ToolExecutionStatus.queued,
             artifact_ids=[],
@@ -1384,6 +1672,18 @@ class ToolRuntimeService:
             execution.id, validated_arguments
         )
         await db.flush()
+        # 高风险（外部副作用/破坏性/资金/特权）调用进审计链；detail 只带参数摘要哈希
+        if spec.risk_level in HIGH_RISK_TOOL_LEVELS:
+            await audit_service.record(
+                db,
+                action="tool.high_risk_call",
+                actor_user_id=user_id,
+                tenant_id=tenant_id,
+                resource_type="tool_execution",
+                resource_id=str(execution.id),
+                outcome="success",
+                detail={"tool": tool_name, "arguments_hash": argument_hash},
+            )
         return execution
 
     async def start_execution(self, execution: ToolExecution, *, db: AsyncSession) -> None:
@@ -1391,6 +1691,23 @@ class ToolRuntimeService:
 
         if execution.status not in {ToolExecutionStatus.queued, ToolExecutionStatus.waiting}:
             raise ToolRuntimeError("TOOL_EXECUTION_NOT_STARTABLE")
+        arguments = (
+            decrypt_execution_arguments(execution.id, execution.arguments_encrypted)
+            if execution.arguments_encrypted
+            else {}
+        )
+        await self.check_governance(
+            db=db,
+            user_id=execution.user_id,
+            tenant_id=execution.tenant_id,
+            tool_name=execution.tool_name,
+            arguments=arguments,
+            execution_location=execution.execution_location,
+            run_id=execution.run_id,
+            node_id=execution.node_id,
+            connection_id=execution.connection_id,
+            versions=execution.policy_version_ids,
+        )
         started_at = datetime.now(UTC)
         result = await db.execute(
             update(ToolExecution)
@@ -1419,6 +1736,18 @@ class ToolRuntimeService:
         """执行已登记调用，保存结构化结果和 Artifact 引用。"""
 
         spec = self.registry.get_spec(execution.tool_name)
+        policy = await self.check_governance(
+            db=db,
+            user_id=execution.user_id,
+            tenant_id=execution.tenant_id,
+            tool_name=execution.tool_name,
+            arguments=arguments,
+            execution_location=execution.execution_location,
+            run_id=execution.run_id,
+            node_id=execution.node_id,
+            connection_id=execution.connection_id,
+            versions=execution.policy_version_ids,
+        )
         self.registry.validate_arguments(execution.tool_name, arguments)
         if payload_hash(arguments) != execution.arguments_hash:
             raise ToolRuntimeError("TOOL_ARGUMENTS_CHANGED")
@@ -1437,7 +1766,11 @@ class ToolRuntimeService:
             output = await self.registry.execute(
                 execution.tool_name,
                 arguments,
-                context=ToolContext(user_id=execution.user_id, db=db),
+                context=ToolContext(
+                    user_id=execution.user_id,
+                    db=db,
+                    allowed_domains=policy.rules.get("allowed_domains"),
+                ),
             )
             await self.complete_success(execution, output=output, db=db)
         except ToolError as error:
@@ -1487,6 +1820,7 @@ class ToolRuntimeService:
             mime_type = str(result_json.get("mime_type", "text/plain"))
             artifact = await self.create_artifact(
                 user_id=execution.user_id,
+                tenant_id=execution.tenant_id,
                 data=artifact_data,
                 name=name,
                 mime_type=mime_type,
@@ -1562,6 +1896,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         data: bytes,
         name: str,
         mime_type: str,
@@ -1579,6 +1914,7 @@ class ToolRuntimeService:
         artifact = Artifact(
             id=artifact_id,
             user_id=user_id,
+            tenant_id=tenant_id,
             run_id=run_id,
             tool_execution_id=tool_execution_id,
             kind=_artifact_kind(mime_type),
@@ -1611,6 +1947,7 @@ class ToolRuntimeService:
         self,
         *,
         user_id: uuid.UUID,
+        tenant_id: uuid.UUID,
         name: str,
         platform: str,
         app_version: str,
@@ -1623,6 +1960,7 @@ class ToolRuntimeService:
         now = datetime.now(UTC)
         node = ExecutionNode(
             user_id=user_id,
+            tenant_id=tenant_id,
             name=name,
             platform=platform,
             app_version=app_version,
@@ -1682,6 +2020,8 @@ class ToolRuntimeService:
         node.pairing_code_hash = None
         node.pairing_expires_at = None
         node.policy = {
+            # 仅记录已经过本服务校验的登记协议版本，供后台诊断使用。
+            "negotiated_protocol_version": protocol_version,
             "allowed_tools": sorted(
                 set(_string_list(node.policy.get("allowed_tools"))) & set(node.capabilities)
             ),
@@ -1825,6 +2165,29 @@ class ToolRuntimeService:
             seconds=max(1, settings.execution_node_job_offer_ttl_seconds)
         )
         for execution in executions:
+            if execution.status is ToolExecutionStatus.queued:
+                try:
+                    arguments = (
+                        decrypt_execution_arguments(execution.id, execution.arguments_encrypted)
+                        if execution.arguments_encrypted
+                        else {}
+                    )
+                    await self.check_governance(
+                        db=db,
+                        user_id=execution.user_id,
+                        tenant_id=execution.tenant_id,
+                        tool_name=execution.tool_name,
+                        arguments=arguments,
+                        execution_location=execution.execution_location,
+                        run_id=execution.run_id,
+                        node_id=node.id,
+                        connection_id=execution.connection_id,
+                        versions=execution.policy_version_ids,
+                    )
+                except ToolRuntimeError as error:
+                    await self.fail_execution(execution, code=str(error), message=str(error), db=db)
+                    await db.commit()
+                    continue
             if (
                 execution.status
                 in {
@@ -2214,6 +2577,7 @@ async def select_fresh_node(
     tool_name: str,
     db: AsyncSession,
     now: datetime | None = None,
+    node_id: uuid.UUID | None = None,
 ) -> ExecutionNode | None:
     """选出当前用户下心跳新鲜、且策略允许该工具的节点。
 
@@ -2221,11 +2585,19 @@ async def select_fresh_node(
     """
 
     current_time = now or datetime.now(UTC)
-    nodes = await db.scalars(
+    statement = (
         select(ExecutionNode)
-        .where(ExecutionNode.user_id == user_id, node_is_fresh(current_time))
+        .join(User, User.id == ExecutionNode.user_id)
+        .where(
+            ExecutionNode.user_id == user_id,
+            ExecutionNode.tenant_id == User.tenant_id,
+            node_is_fresh(current_time),
+        )
         .order_by(ExecutionNode.last_seen_at.desc())
     )
+    if node_id is not None:
+        statement = statement.where(ExecutionNode.id == node_id)
+    nodes = await db.scalars(statement)
     for node in nodes:
         allowed = _string_list(node.policy.get("allowed_tools")) if node.policy else []
         if tool_name in allowed and tool_name in (node.capabilities or []):
@@ -2252,12 +2624,14 @@ NODE_JOB_POLL_INTERVAL_SECONDS = 0.5
 async def run_node_job(
     *,
     user_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     tool_name: str,
     arguments: dict[str, object],
     db: AsyncSession,
     timeout_seconds: float,
     approval_timeout_seconds: float | None = None,
     now: datetime | None = None,
+    node_id: uuid.UUID | None = None,
 ) -> NodeJobOutcome:
     """向用户的在线节点派发一个作业并等待终态。
 
@@ -2270,19 +2644,39 @@ async def run_node_job(
     完全健康的节点被判成超时，而投递本身已经吃掉了其中一部分。
     """
 
-    node = await select_fresh_node(user_id=user_id, tool_name=tool_name, db=db, now=now)
-    if node is None:
+    node = await select_fresh_node(
+        user_id=user_id, tool_name=tool_name, db=db, now=now, node_id=node_id
+    )
+    if node is None or node.tenant_id != tenant_id:
         return NodeJobOutcome(status="unavailable")
     service = ToolRuntimeService()
-    try:
-        execution = await service.create_execution(
-            user_id=user_id,
-            tool_name=tool_name,
-            arguments=arguments,
-            execution_location="desktop",
-            db=db,
-            node_id=node.id,
+    execution: ToolExecution | None = None
+    if tool_name == "memory.delete":
+        # 删除本机记忆是幂等动作；重启后接回未终结作业，不能丢下旧任务另建一份。
+        execution = await db.scalar(
+            select(ToolExecution)
+            .where(
+                ToolExecution.user_id == user_id,
+                ToolExecution.tenant_id == tenant_id,
+                ToolExecution.node_id == node.id,
+                ToolExecution.tool_name == tool_name,
+                ToolExecution.arguments_hash == payload_hash(arguments),
+                ToolExecution.status.in_([ToolExecutionStatus.queued, ToolExecutionStatus.running]),
+            )
+            .order_by(ToolExecution.created_at)
+            .limit(1)
         )
+    try:
+        if execution is None:
+            execution = await service.create_execution(
+                user_id=user_id,
+                tenant_id=tenant_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                execution_location="desktop",
+                db=db,
+                node_id=node.id,
+            )
     except ToolRuntimeError as error:
         # 登记失败（工具未注册、参数不合法、节点刚被撤销）与节点执行失败对调用方等价。
         return NodeJobOutcome(status="failed", error_code=str(error))

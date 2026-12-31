@@ -89,6 +89,7 @@ async def extract_from_chat(
             continue
         candidate = PersonaCandidate(
             user_id=user_id,
+            tenant_id=assistant.tenant_id,
             assistant_id=assistant_id,
             field=item.persona_field,
             suggested_value=item.suggested_value,
@@ -161,7 +162,9 @@ async def accept_candidate(*, candidate: PersonaCandidate, db: AsyncSession) -> 
     if candidate.field not in PERSONA_EDITABLE_FIELDS:
         raise PersonaCandidateFieldError(candidate.field)
     value = coerce_persona_value(candidate.field, candidate.suggested_value)
-    persona = await persona_for_write(assistant_id=candidate.assistant_id, db=db)
+    persona = await persona_for_write(
+        assistant_id=candidate.assistant_id, tenant_id=candidate.tenant_id, db=db
+    )
     setattr(persona, candidate.field, value)
     await bump_version(persona=persona, change_reason=f"candidate:{candidate.id}", db=db)
     candidate.status = PersonaCandidateStatus.accepted

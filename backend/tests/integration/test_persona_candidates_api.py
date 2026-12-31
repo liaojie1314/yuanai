@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.assistant import Assistant
 from app.models.persona import PersonaCandidate, PersonaCandidateSource
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 async def _assistant(client: AsyncClient, headers: dict[str, str], db: AsyncSession) -> Assistant:
@@ -26,6 +27,7 @@ async def _candidate(
 
     candidate = PersonaCandidate(
         user_id=assistant.user_id,
+        tenant_id=assistant.tenant_id,
         assistant_id=assistant.id,
         field=field,
         suggested_value=value,
@@ -91,7 +93,7 @@ async def test_accept_rejects_invalid_enum_value(
 async def test_candidate_does_not_apply_until_accepted(
     client: AsyncClient, auth_headers: dict[str, str], db: AsyncSession
 ) -> None:
-    """未确认的候选项不改变人格（phase-7 §8.5.5：人格是身份，不能被悄悄改写）。"""
+    """未确认的候选项不改变人格：人格是身份，不能被悄悄改写。"""
 
     assistant = await _assistant(client, auth_headers, db)
     await _candidate(db, assistant, field="verbosity", value="brief")
@@ -173,6 +175,7 @@ async def test_other_users_candidate_is_404(
         hashed_password="x",
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
 

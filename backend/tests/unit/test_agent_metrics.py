@@ -1,4 +1,4 @@
-"""运行时指标的哈希脱敏契约，以及 Phase 5 §14 的 8 个具名指标与 /metrics 渲染。"""
+"""运行时指标的哈希脱敏契约，以及 8 个具名指标与 /metrics 渲染。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from app.services.ai_service import (
 from app.tools.contracts import ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry
 
-PHASE5_METRIC_NAMES = (
+AGENT_METRIC_NAMES = (
     "agent_runs_total",
     "agent_run_duration_seconds",
     "agent_steps_per_run",
@@ -143,9 +143,9 @@ def test_histogram_buckets_are_cumulative_with_sum_and_count() -> None:
     assert metric_value("unit_latency_seconds_sum") == 8.5
 
 
-def test_render_metrics_declares_all_eight_phase5_metrics() -> None:
+def test_render_metrics_declares_all_eight_agent_metrics() -> None:
     rendered = render_metrics()
-    for name in PHASE5_METRIC_NAMES:
+    for name in AGENT_METRIC_NAMES:
         assert f"# HELP {name} " in rendered
         assert f"# TYPE {name} " in rendered
 
@@ -154,7 +154,7 @@ def test_render_metrics_declares_all_eight_phase5_metrics() -> None:
 async def test_coordinator_run_records_run_tool_and_token_metrics() -> None:
     """一次带工具调用的成功 Run 要同时记录终态、耗时、Step、工具与 token。"""
 
-    model = "metrics-test-model"
+    model = "metrics-agnes-2.5-flash"
     before = {
         "runs": metric_value(f'agent_runs_total{{status="succeeded",model="{model}"}}'),
         "tool": metric_value('agent_tool_calls_total{tool="echo",status="succeeded"}'),
@@ -218,7 +218,7 @@ async def test_approval_decision_records_wait_seconds() -> None:
         user_id=uuid.uuid4(),
         assistant_id=uuid.uuid4(),
         goal="审批指标",
-        model="metrics-test-model",
+        model="metrics-agnes-2.5-flash",
         status=AgentRunStatus.waiting_approval,
     )
     step = AgentStep(id=uuid.uuid4(), run_id=run.id, sequence=1, kind=AgentStepKind.approval)

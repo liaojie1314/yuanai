@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.main import app
 from app.models.agent_run import AgentRun
 from app.models.automation import AutomationRun, WebhookEndpoint
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.secret_store import DatabaseSecretStore, TenantSecretStore
 from app.services.webhook_service import (
     SIGNATURE_HEADER,
@@ -26,6 +27,7 @@ from app.services.webhook_service import (
     compute_signature,
 )
 from tests.conftest import TestSessionLocal
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 _SECRET_STORE_KEY = "test-webhook-secret-store-key"
 
@@ -134,7 +136,7 @@ async def _create_assistant(client: AsyncClient, headers: dict[str, str]) -> str
     response = await client.post(
         "/api/v1/agent/assistants",
         headers=headers,
-        json={"name": "Webhook", "defaultModel": "deepseek-chat"},
+        json={"name": "Webhook", "defaultModel": "runtime-test-model"},
     )
     assert response.status_code == 201
     return response.json()["id"]
@@ -469,6 +471,7 @@ async def test_webhook_endpoint_management_is_tenant_scoped(
     )
     async with TestSessionLocal() as session:
         session.add(other)
+        await ensure_personal_tenant(session, other)
         await session.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
 

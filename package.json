@@ -64,7 +64,27 @@
     "test:e2e": "turbo run test:e2e",
     "test:coverage": "turbo run test:coverage",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "prepare": "husky"
+    "sbom:generate": "node scripts/generate-sbom.mjs",
+    "presecrets:rotate": "pnpm check:runtime",
+    "secrets:rotate": "node scripts/rotate-secret-key.mjs",
+    "predr:drill": "pnpm check:runtime",
+    "dr:drill": "uv --directory backend run python ../scripts/dr/drill.py",
+    "test:dr": "uv --directory backend run pytest ../scripts/dr/test_drill.py -q",
+    "predev:observability": "pnpm check:runtime",
+    "dev:observability": "node scripts/observability.mjs",
+    "observability:stop": "node scripts/observability.mjs --stop",
+    "observability:probe": "uv --directory backend run python ../scripts/observability_probe.py",
+    "prepare": "husky",
+    "predev:admin": "pnpm check:runtime",
+    "prebuild:admin": "pnpm check:runtime",
+    "dev:admin": "pnpm --filter @yuanai/admin dev",
+    "build:admin": "pnpm --filter @yuanai/admin build"
+  },
+  "pnpm": {
+    "overrides": {
+      "@opentelemetry/api": "1.9.0",
+      "terser": "5.49.0"
+    }
   },
   "devDependencies": {
     "@commitlint/cli": "^19.0.0",

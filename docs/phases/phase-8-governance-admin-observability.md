@@ -3,7 +3,7 @@
 - **前置条件**：Phase 7 的记忆、知识 ACL、Skill 回滚和自动化幂等通过
 - **并行关系**：部分基础能力从 Phase 5 起逐步建设；本阶段完成公开 Beta 前的生产化门禁
 - **建议分支**：`feat/phase-8-agent-governance`
-- **执行范围**：`backend/`、`apps/web/`、`packages/types/`、部署配置和 CI；不新增高风险业务连接器
+- **执行范围**：`backend/`、`apps/web/`、`apps/admin/`、共享包、部署配置和 CI；不新增高风险业务连接器
 - **阶段定位**：把“能运行的 Agent”升级为“用户敢授权、团队能运营、事故可追踪”的产品
 
 ---
@@ -19,6 +19,9 @@
 - Agent Run、审批、用户连接、成本、租户和数据权利是产品领域，不是 CRUD 皮肤
 
 允许复用：表格、图表、权限组件、OpenTelemetry Collector、Langfuse、Prometheus、Grafana、Sentry 等专用开源基础设施。
+
+运营后台为 `apps/admin` 独立 Next.js 应用，单独启动、构建和访问，复用现有后端认证/MFA
+与共享包；普通用户控制中心继续位于 `apps/web`。该应用边界由用户于 2026-11-05 确认。
 
 ### 1.2 两个控制面
 
@@ -116,7 +119,7 @@
 ### 4.1 页面
 
 ```text
-/admin
+后台站点 /
 ├── overview
 ├── users
 ├── tenants
@@ -355,9 +358,9 @@ backend/app/
     ├── metrics.py
     └── redaction.py
 
-apps/web/src/app/
-├── (main)/settings/agent/**
-└── (admin)/admin/**
+apps/
+├── web/src/app/(main)/agent/**
+└── admin/src/app/**
 ```
 
 Admin Schema 与普通用户 Schema 分开定义，禁止直接序列化 ORM；敏感字段在 service 层就不进入 response object。

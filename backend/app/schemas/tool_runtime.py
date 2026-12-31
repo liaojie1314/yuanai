@@ -71,6 +71,7 @@ class ToolExecuteRequest(AgentSchema):
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=120)
     run_id: uuid.UUID | None = None
     node_id: uuid.UUID | None = None
+    connection_id: uuid.UUID | None = None
 
 
 class ToolExecutionResponse(AgentSchema):

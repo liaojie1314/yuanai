@@ -165,6 +165,10 @@ class ToolExecution(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # 所属租户：隔离根，写入时从 TenantContext 或所属 Run 显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=True, index=True
     )
@@ -189,6 +193,9 @@ class ToolExecution(Base):
     arguments_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     arguments_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # 执行时生效的策略版本
+    policy_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[ToolExecutionStatus] = mapped_column(
         Enum(ToolExecutionStatus, native_enum=False, length=12),
         nullable=False,
@@ -223,6 +230,10 @@ class ExecutionNode(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 所属租户：隔离根，配对发起人即节点归属租户
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     platform: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -283,6 +294,10 @@ class Artifact(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 所属租户：隔离根，随所属工具执行显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
     )
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="CASCADE"), nullable=True, index=True

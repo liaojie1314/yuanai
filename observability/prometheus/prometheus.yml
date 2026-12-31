@@ -1,0 +1,30 @@
+# Prometheus 抓取 API、Collector 与基础设施指标。
+# 目标：后端 API /metrics（8 个 Agent 指标 + 治理指标 + OTel HTTP 指标经 collector 转出）、
+# collector 自身、PG/Redis exporter。
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: yuanai-backend
+    metrics_path: /metrics
+    file_sd_configs:
+      - files: ['/etc/prometheus/backend-targets.json']
+    # 业务指标统一从 OTLP 汇总 API 和 Worker，旧文本出口只作兼容与存活探测。
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: '(agent_|gov_).*'
+        action: drop
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: ['otel-collector:8889']
+
+  - job_name: postgres-exporter
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+
+  - job_name: redis-exporter
+    static_configs:
+      - targets: ['redis-exporter:9121']

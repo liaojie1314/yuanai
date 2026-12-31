@@ -150,7 +150,7 @@
 
 - Context resumed on `feature/tools-execution`; no merge or push has been performed.
 - Wave 1 Worker integration was repaired and committed as `111f8ee`: the production Agent Worker
-  now injects `build_phase6_registry()` instead of the basic registry. A regression test covers
+  now injects `build_agent_registry()` instead of the basic registry. A regression test covers
   the production execution entry point.
 - Verification passed: focused Worker, Coordinator, Tool Runtime, registry, tools API and MCP
   tests (`48` passed), Ruff, format check, mypy and `git diff --check`.

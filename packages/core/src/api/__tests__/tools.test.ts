@@ -302,6 +302,7 @@ describe('tool runtime API', () => {
         arguments: { expression: '1 + 1' },
         executionLocation: 'cloud',
         idempotencyKey: 'idem-1',
+        connectionId: 'conn-1',
       })
     ).resolves.toEqual(toolExecution)
 
@@ -311,6 +312,7 @@ describe('tool runtime API', () => {
       arguments: { expression: '1 + 1' },
       executionLocation: 'cloud',
       idempotencyKey: 'idem-1',
+      connectionId: 'conn-1',
     })
 
     await expect(listToolExecutions(20)).resolves.toEqual([toolExecution])

@@ -26,6 +26,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.observability.tracing import current_trace_context
 
 if TYPE_CHECKING:
     from app.models.approval import ApprovalRequest
@@ -39,6 +40,7 @@ class AgentRunStatus(StrEnum):
     running = "running"
     waiting_approval = "waiting_approval"
     waiting_input = "waiting_input"
+    waiting_budget = "waiting_budget"
     succeeded = "succeeded"
     failed = "failed"
     cancelled = "cancelled"
@@ -82,6 +84,10 @@ class AgentRun(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    # 所属租户：隔离根，写入时从 TenantContext 或所属自动化显式带上
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id"), nullable=False, index=True
+    )
     assistant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), index=True, nullable=False
     )
@@ -99,6 +105,22 @@ class AgentRun(Base):
         index=True,
     )
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    # 用户请求的模型；实际路由模型可能因回退而不同
+    requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # 仅存 W3C 链路标识，供审批和队列重建续链；不属于用户 API 或导出合同。
+    trace_context: Mapped[str | None] = mapped_column(
+        String(55), nullable=True, default=current_trace_context
+    )
+    # Run 启动时固定的策略版本（{scope: policy_version_id}）
+    policy_version_ids: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    model_route_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    model_prices: Mapped[dict[str, float | None] | None] = mapped_column(JSON, nullable=True)
+    reserved_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    reserved_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(18, 9), nullable=False, default=Decimal("0"), server_default="0"
+    )
     max_steps: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=12)
     current_step: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -107,6 +129,14 @@ class AgentRun(Base):
     estimated_cost_usd: Mapped[Decimal] = mapped_column(
         Numeric(12, 6), nullable=False, default=Decimal("0")
     )
+    # 成本唯一真源（CNY）；usd 列保留兼容但不再累加，指标在暴露时按汇率折算
+    estimated_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, default=Decimal("0")
+    )
+    recovery_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    dlq_note: Mapped[str | None] = mapped_column(String(100), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     queued_at: Mapped[datetime] = mapped_column(
@@ -193,3 +223,27 @@ class AgentEvent(Base):
     )
 
     run: Mapped[AgentRun] = relationship(back_populates="events")
+
+
+class AgentModelCall(Base):
+    """每次模型调用的预留与供应商结算，窗口归属按调用时间固定。"""
+
+    __tablename__ = "agent_model_calls"
+    __table_args__ = (
+        Index("ix_agent_model_calls_model_created", "model_key", "created_at"),
+        Index("ix_agent_model_calls_automation_created", "automation_id", "created_at"),
+        Index("ix_agent_model_calls_assistant_created", "assistant_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # 计费关联标识不设业务外键，删除账户/助理/Run/自动化不能释放已用额度。
+    run_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    model_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    automation_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cost_cny: Mapped[Decimal] = mapped_column(Numeric(18, 9), nullable=False)
+    settled: Mapped[bool] = mapped_column(nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.models.agent_run import AgentRunStatus
@@ -15,6 +15,7 @@ from app.models.automation import (
     AutomationStatus,
     AutomationTriggerType,
 )
+from app.schemas.budget import BudgetAmount
 
 
 class AutomationSchema(BaseModel):
@@ -68,6 +69,9 @@ class AutomationUpdateRequest(AutomationSchema):
     model: str | None = Field(default=None, max_length=100)
     max_steps: int | None = Field(default=None, ge=1, le=30)
     status: AutomationStatus | None = None
+    budget_per_run_cny: BudgetAmount | None = None
+    budget_daily_cny: BudgetAmount | None = None
+    budget_monthly_cny: BudgetAmount | None = None
 
 
 class AutomationTriggerResponse(AutomationSchema):
@@ -116,6 +120,14 @@ class AutomationResponse(AutomationSchema):
     runs: list[AutomationRunResponse]
     created_at: datetime
     updated_at: datetime
+    budget_per_run_cny: Decimal | None
+    budget_daily_cny: Decimal | None
+    budget_monthly_cny: Decimal | None
+
+    @field_serializer("budget_per_run_cny", "budget_daily_cny", "budget_monthly_cny")
+    def serialize_budget(self, value: Decimal | None) -> str | None:
+        """预算保持十进制字符串，未配置的上限保留空值。"""
+        return format(value, "f") if value is not None else None
 
 
 class AutomationRunStatusResponse(AutomationSchema):

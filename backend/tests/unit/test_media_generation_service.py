@@ -41,7 +41,9 @@ async def _create_task(
     lyrics: str | None = None,
 ) -> MediaGenerationTask:
     """创建可由 worker 认领的测试媒体任务。"""
-    conversation = Conversation(user_id=user.id, title="媒体 worker 测试", model="agnes-2.5-flash")
+    conversation = Conversation(
+        user_id=user.id, tenant_id=user.tenant_id, title="媒体 worker 测试", model="agnes-2.5-flash"
+    )
     db.add(conversation)
     await db.commit()
     await db.refresh(conversation)
@@ -287,7 +289,12 @@ async def test_music_task_rejects_provider_options_and_source_files(
     db: AsyncSession, test_user: User
 ) -> None:
     """音乐仅接受固定时长，且不能携带图片/视频参数或附件。"""
-    conversation = Conversation(user_id=test_user.id, title="音乐参数测试", model="agnes-2.5-flash")
+    conversation = Conversation(
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        title="音乐参数测试",
+        model="agnes-2.5-flash",
+    )
     db.add(conversation)
     await db.commit()
     await db.refresh(conversation)

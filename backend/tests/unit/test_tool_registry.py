@@ -10,9 +10,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.tools.builtin import build_builtin_registry
+from app.tools.builtin import build_agent_registry, build_builtin_registry
+from app.tools.builtin.content_generation import MAX_DOCUMENT_OUTPUT_BYTES
 from app.tools.contracts import ToolContext, ToolErrorCode, ToolRisk, ToolSpec
-from app.tools.registry import ToolRegistry
+from app.tools.registry import ToolRegistry, validate_arguments_against_schema
 
 
 def _spec(
@@ -193,3 +194,41 @@ async def test_inspect_uploaded_file_metadata_enforces_user_ownership() -> None:
             {"file_id": str(file_id)},
             context=ToolContext(user_id=user_id, db=db),
         )
+
+
+@pytest.mark.parametrize("value", ["cell", 42, 1.5, True])
+def test_schema_type_list_accepts_each_declared_cell_type(value: object) -> None:
+    """表格单元格允许声明的字符串、数值和布尔值，不作类型转换。"""
+    schema = {"type": "object", "properties": {"cell": {"type": ["string", "number", "boolean"]}}}
+    assert validate_arguments_against_schema({"cell": value}, schema) == {"cell": value}
+
+
+@pytest.mark.parametrize("value", [None, {}, [], True])
+def test_schema_type_list_keeps_strict_numeric_boundary(value: object) -> None:
+    """未声明的值类型被拒绝，布尔值不能充当数值。"""
+    schema = {"type": "object", "properties": {"cell": {"type": ["string", "number"]}}}
+    with pytest.raises(ValueError):
+        validate_arguments_against_schema({"cell": value}, schema)
+
+
+@pytest.mark.parametrize("types", [[], ["unknown"], ["string", "unknown"], ["number", 1]])
+def test_schema_type_list_rejects_invalid_type_declarations(types: list[object]) -> None:
+    """类型列表本身必须有效，不能借一个成功分支掩盖非法声明。"""
+    schema = {"type": "object", "properties": {"cell": {"type": types}}}
+    with pytest.raises(ValueError):
+        validate_arguments_against_schema({"cell": "cell"}, schema)
+
+
+async def test_document_payload_allowance_keeps_both_output_limits() -> None:
+    """普通工具仍受32KiB上限，文档传输载荷超过明确额度也会拒绝。"""
+    registry = build_agent_registry()
+    registry.register(_spec("ordinary_large"), lambda _args, _context: {"value": "x" * (32 * 1024)})
+    with pytest.raises(RuntimeError, match=ToolErrorCode.OUTPUT_TOO_LARGE.value):
+        await registry.execute("ordinary_large", {"value": "ok"})
+    document = registry.get_spec("docx_write")
+    bounded = ToolRegistry(max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES)
+    bounded.register(
+        document, lambda _args, _context: {"content_base64": "x" * MAX_DOCUMENT_OUTPUT_BYTES}
+    )
+    with pytest.raises(RuntimeError, match=ToolErrorCode.OUTPUT_TOO_LARGE.value):
+        await bounded.execute("docx_write", {"name": "review.docx", "blocks": []})

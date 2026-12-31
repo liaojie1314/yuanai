@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.security import create_access_token
 from app.models.qr_login import QRLoginChallenge, QRLoginEvent
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 async def _create_challenge(client: AsyncClient, *, device_name: str) -> dict[str, object]:
@@ -135,6 +136,7 @@ async def test_mobile_actions_require_auth_and_approver_ownership(
         hashed_password="not-used-in-this-test",
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other_user.id))}"}
 

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, hash_password
 from app.models import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 async def _headers_for(db: AsyncSession, *, email: str, username: str) -> dict[str, str]:
@@ -17,6 +18,7 @@ async def _headers_for(db: AsyncSession, *, email: str, username: str) -> dict[s
         id=uuid.uuid4(), email=email, username=username, hashed_password=hash_password("Test1234!")
     )
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     return {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
 

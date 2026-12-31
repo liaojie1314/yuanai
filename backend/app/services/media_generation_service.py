@@ -348,6 +348,7 @@ async def create_media_task(
 
     task = MediaGenerationTask(
         user_id=user_id,
+        tenant_id=conversation.tenant_id,
         conversation_id=conversation.id,
         message_id=assistant_message.id,
         source_message_id=user_message.id,

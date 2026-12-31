@@ -13,7 +13,8 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
+from app.core.config import settings
 from app.models.agent_run import AgentEvent, AgentRun, AgentRunStatus, AgentStep
 from app.models.approval import ApprovalRequest
 from app.models.assistant import Assistant
@@ -30,6 +31,7 @@ from app.schemas.agent import (
     AssistantResponse,
     AssistantUpdateRequest,
 )
+from app.services import assistant_service, rate_limit
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.approval_service import (
     ApprovalAlreadyDecidedError,
@@ -41,14 +43,15 @@ from app.services.agent.approval_service import (
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
 from app.services.assistant_service import ensure_default_assistant
+from app.services.governance import audit_service, model_registry_service
 from app.services.secret_store import TenantSecretStore
-from app.services.tool_runtime_service import ToolRuntimeService
-from app.tools.builtin import build_phase6_registry
+from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
+from app.tools.builtin import build_agent_registry
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 _approvals = ApprovalService()
 _events = EventStore()
-_tools_runtime = ToolRuntimeService(build_phase6_registry(), secret_store=TenantSecretStore())
+_tools_runtime = ToolRuntimeService(build_agent_registry(), secret_store=TenantSecretStore())
 _QUEUE_ENQUEUE_TIMEOUT_SECONDS = 0.45
 
 
@@ -78,20 +81,17 @@ async def _run(
 
 @router.post("/assistants", response_model=AssistantResponse, status_code=201)
 async def create_assistant(
-    req: AssistantCreateRequest, current_user: CurrentUser, db: DB
+    req: AssistantCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> Assistant:
-    assistant = Assistant(user_id=current_user.id, **req.model_dump())
-    db.add(assistant)
-    await db.commit()
-    await db.refresh(assistant)
-    return assistant
+    """创建当前用户的助理，默认标记由服务统一维护。"""
+    return await assistant_service.create_assistant(req, current_user, db)
 
 
 @router.get("/assistants", response_model=list[AssistantResponse])
-async def list_assistants(current_user: CurrentUser, db: DB) -> list[Assistant]:
+async def list_assistants(current_user: CurrentUser, db: DB, ctx: TenantContext) -> list[Assistant]:
     # 懒建一处覆盖全部建用户路径（注册 / OAuth / 扫码）与存量用户，
     # 新用户据此开箱即有助理，而不是对着空列表无从下手。
-    await ensure_default_assistant(user_id=current_user.id, db=db)
+    await ensure_default_assistant(user_id=current_user.id, tenant_id=ctx[0], db=db)
     await db.commit()
     return list(
         (
@@ -113,11 +113,10 @@ async def get_assistant(assistant_id: uuid.UUID, current_user: CurrentUser, db: 
 async def update_assistant(
     assistant_id: uuid.UUID, req: AssistantUpdateRequest, current_user: CurrentUser, db: DB
 ) -> Assistant:
-    assistant = await _assistant(assistant_id, current_user.id, db)
-    for key, value in req.model_dump(exclude_unset=True).items():
-        setattr(assistant, key, value)
-    await db.commit()
-    await db.refresh(assistant)
+    """更新本人助理，并原子切换默认标记。"""
+    assistant = await assistant_service.update_assistant(assistant_id, req, current_user, db)
+    if assistant is None:
+        raise HTTPException(status_code=404, detail="ASSISTANT_NOT_FOUND")
     return assistant
 
 
@@ -130,9 +129,23 @@ async def delete_assistant(assistant_id: uuid.UUID, current_user: CurrentUser, d
 
 
 @router.post("/runs", response_model=AgentRunResponse, status_code=202)
-async def create_run(req: AgentRunCreateRequest, current_user: CurrentUser, db: DB) -> AgentRun:
-    if not is_agent_enabled_for(current_user.id):
+async def create_run(
+    req: AgentRunCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
+) -> AgentRun:
+    if not await is_agent_enabled_for(db, current_user):
         raise HTTPException(status_code=404, detail="Agent is unavailable")
+    try:
+        await rate_limit.enforce(
+            db,
+            surface="agent.run.create",
+            identity=str(current_user.id),
+            limit_per_minute=settings.agent_run_create_limit_per_minute,
+        )
+    except rate_limit.RateLimitExceededError as error:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "RATE_LIMITED", "message": "Run 创建过于频繁，请稍后再试"},
+        ) from error
     assistant = await _assistant(req.assistant_id, current_user.id, db)
     if req.conversation_id is not None:
         conversation = await db.scalar(
@@ -153,18 +166,27 @@ async def create_run(req: AgentRunCreateRequest, current_user: CurrentUser, db: 
             )
         )
         if existing is not None:
-            await _enqueue_run(current_user.id, existing.id)
+            await _enqueue_run(current_user.id, existing.id, existing.trace_context)
             return existing
+    requested_model = req.model or assistant.default_model
     run = AgentRun(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         assistant_id=assistant.id,
         goal=req.goal,
-        model=req.model or assistant.default_model,
+        model=requested_model,
+        requested_model=requested_model,
         conversation_id=req.conversation_id,
         parent_run_id=req.parent_run_id,
         max_steps=req.max_steps,
         idempotency_key=req.idempotency_key,
     )
+    try:
+        await model_registry_service.prepare_run(db, run, current_user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise HTTPException(
+            status_code=409, detail={"code": error.code, "message": str(error)}
+        ) from error
     db.add(run)
     try:
         await db.commit()
@@ -180,19 +202,33 @@ async def create_run(req: AgentRunCreateRequest, current_user: CurrentUser, db: 
         )
         if existing is None:
             raise
-        await _enqueue_run(current_user.id, existing.id)
+        await _enqueue_run(current_user.id, existing.id, existing.trace_context)
         return existing
     await db.refresh(run)
-    await _enqueue_run(current_user.id, run.id)
+    await audit_service.record(
+        db,
+        action="agent.run.create",
+        actor=current_user,
+        tenant_id=ctx[0],
+        resource_type="agent_run",
+        resource_id=str(run.id),
+        outcome="success",
+        detail={"assistant": str(run.assistant_id), "model": run.model},
+    )
+    await db.commit()
+    await _enqueue_run(current_user.id, run.id, run.trace_context)
     return run
 
 
-async def _enqueue_run(user_id: uuid.UUID, run_id: uuid.UUID) -> None:
+async def _enqueue_run(
+    user_id: uuid.UUID, run_id: uuid.UUID, trace_context: str | None = None
+) -> None:
     """在 500ms 内尽力入队；Run 已持久化，恢复 worker 可补投超时任务。"""
 
     try:
         await asyncio.wait_for(
-            AgentQueue().enqueue(user_id, run_id), timeout=_QUEUE_ENQUEUE_TIMEOUT_SECONDS
+            AgentQueue().enqueue(user_id, run_id, trace_context=trace_context),
+            timeout=_QUEUE_ENQUEUE_TIMEOUT_SECONDS,
         )
     except (OSError, RuntimeError, RedisError, TimeoutError):
         return
@@ -334,7 +370,7 @@ async def submit_input(
         raise HTTPException(status_code=409, detail=str(error)) from error
     await db.commit()
     try:
-        await AgentQueue().enqueue(current_user.id, run.id)
+        await AgentQueue().enqueue(current_user.id, run.id, trace_context=run.trace_context)
     except (OSError, RuntimeError, RedisError):
         pass
     return run
@@ -365,10 +401,12 @@ async def decide_approval(
         raise HTTPException(status_code=409, detail=str(error)) from error
     except ApprovalError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except ToolRuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     await db.commit()
     if run is not None and run.status is AgentRunStatus.queued:
         try:
-            await AgentQueue().enqueue(current_user.id, run.id)
+            await AgentQueue().enqueue(current_user.id, run.id, trace_context=run.trace_context)
         except (OSError, RuntimeError, RedisError):
             pass
         await _events.append(

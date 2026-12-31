@@ -13,9 +13,10 @@ test.describe('Authentication', () => {
     await expect(page.locator('.a-tab')).toHaveCount(2)
   })
 
-  test('email code tab is active by default', async ({ page }) => {
+  test('email+password tab is active by default', async ({ page }) => {
     const activeTab = page.locator('.a-tab.on')
-    await expect(activeTab).toContainText('邮箱验证码')
+    await expect(activeTab).toContainText('邮箱密码')
+    await expect(page.locator('input[type="password"]')).toBeVisible()
   })
 
   test('email+password tab is present', async ({ page }) => {
@@ -27,17 +28,20 @@ test.describe('Authentication', () => {
   test('email code tab: send button click without email shows validation error', async ({
     page,
   }) => {
+    await page.click('.a-tab:nth-child(1)')
     await page.click('button.code-btn')
     await expect(page.locator('.ferr.on').first()).toBeVisible()
   })
 
   test('email code tab: invalid email shows validation error', async ({ page }) => {
+    await page.click('.a-tab:nth-child(1)')
     await page.fill('input[type="email"]', 'not-an-email')
     await page.click('button.code-btn')
     await expect(page.locator('.ferr.on').first()).toBeVisible()
   })
 
   test('email code tab: valid email starts countdown on send button', async ({ page }) => {
+    await page.click('.a-tab:nth-child(1)')
     const sendBtn = page.locator('button.code-btn')
     await expect(async () => {
       if (await sendBtn.isEnabled()) {

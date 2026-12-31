@@ -33,12 +33,13 @@ MRR_FLOOR = 0.80
 CITATION_FLOOR = 1.0
 
 
-def _memory_row(entry: EvalMemory, *, user_id: uuid.UUID, assistant_id: uuid.UUID) -> Memory:
+def _memory_row(entry: EvalMemory, *, user: User, assistant_id: uuid.UUID) -> Memory:
     """把一条评测语料落成 active 记忆，来源字段齐备以便校验引用可解析。"""
 
     return Memory(
         id=entry.memory_id,
-        user_id=user_id,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
         assistant_id=assistant_id,
         memory_type=entry.memory_type,
         content=entry.content,
@@ -54,11 +55,13 @@ def _memory_row(entry: EvalMemory, *, user_id: uuid.UUID, assistant_id: uuid.UUI
 async def _seed_corpus(db: AsyncSession, user: User) -> tuple[Assistant, dict[uuid.UUID, str]]:
     """写入固定语料，返回归属助理与 id 到语料 key 的反查表。"""
 
-    assistant = Assistant(user_id=user.id, name="评测助理", default_model="test-model")
+    assistant = Assistant(
+        user_id=user.id, tenant_id=user.tenant_id, name="评测助理", default_model="agnes-2.5-flash"
+    )
     db.add(assistant)
     await db.flush()
     db.add_all(
-        [_memory_row(entry, user_id=user.id, assistant_id=assistant.id) for entry in EVAL_MEMORIES]
+        [_memory_row(entry, user=user, assistant_id=assistant.id) for entry in EVAL_MEMORIES]
     )
     await db.flush()
     return assistant, {entry.memory_id: entry.key for entry in EVAL_MEMORIES}
@@ -157,6 +160,7 @@ async def test_citation_accuracy_drops_when_a_memory_has_no_source(
     db.add(
         Memory(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.episodic,
             content="评审会议的结论没有留下来源",

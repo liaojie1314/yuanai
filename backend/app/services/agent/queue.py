@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Protocol, cast
 
 from redis.exceptions import RedisError
 
 from app.core.redis import redis_client
+from app.observability.tracing import current_trace_context, validate_trace_context
 
 LEASE_TTL_SECONDS = 60
 LEASE_RENEW_INTERVAL_SECONDS = 20
@@ -48,6 +50,8 @@ class AsyncRedisLike(Protocol):
 
     async def get(self, key: str) -> str | None: ...
 
+    async def incr(self, key: str) -> int: ...
+
     async def lpop(self, key: str) -> str | None: ...
 
     async def lrem(self, key: str, count: int, value: str) -> int: ...
@@ -78,10 +82,16 @@ class AsyncRedisLike(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class QueueItem:
-    """队列中的租户与 Run 标识，不携带目标或凭据。"""
+    """队列中的租户与 Run 标识，不携带目标或凭据。
+
+    ``trace_context`` 是当前 span 的 W3C traceparent，用于 worker 进程续链；
+    旧负载没有该字段时反序列化为 None（兼容）。
+    """
 
     tenant_id: uuid.UUID
     run_id: uuid.UUID
+    trace_context: str | None = None
+    enqueued_at: str | None = field(default=None, compare=False)
 
 
 def _identifier(value: uuid.UUID) -> str:
@@ -132,7 +142,9 @@ class AgentQueue:
 
         return f"agent:events:{_identifier(tenant_id)}:{_identifier(run_id)}"
 
-    async def enqueue(self, tenant_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    async def enqueue(
+        self, tenant_id: uuid.UUID, run_id: uuid.UUID, *, trace_context: str | None = None
+    ) -> bool:
         """幂等地将 Run 放入队列，返回是否真的新增了队列项。"""
 
         pending_key = self.pending_key(tenant_id, run_id)
@@ -140,7 +152,16 @@ class AgentQueue:
         added = await self._redis.sadd(pending_key, item_key)
         if added == 0:
             return False
-        payload = self._encode_item(QueueItem(tenant_id=tenant_id, run_id=run_id))
+        # 跨进程串联：把当前 span 的 traceparent 带进队列项；
+        # 无活跃 span（或未启用追踪）时为 None，负载保持旧形态。
+        payload = self._encode_item(
+            QueueItem(
+                tenant_id=tenant_id,
+                run_id=run_id,
+                trace_context=validate_trace_context(trace_context) or current_trace_context(),
+                enqueued_at=datetime.now(UTC).isoformat(),
+            )
+        )
         try:
             await self._redis.rpush(self.queue_key(), payload)
         except (RedisError, OSError):
@@ -231,25 +252,46 @@ class AgentQueue:
 
     @staticmethod
     def _encode_item(item: QueueItem) -> str:
-        """编码队列项，保证 processing ack 使用稳定字节序列。"""
+        """编码队列项，保证 processing ack 使用稳定字节序列。
 
-        return json.dumps(
-            {"tenant_id": _identifier(item.tenant_id), "run_id": _identifier(item.run_id)},
-            separators=(",", ":"),
-        )
+        ``trace_context`` 仅在非空时写入，未启用追踪时负载与旧版本完全一致。
+        """
+
+        payload: dict[str, str] = {
+            "tenant_id": _identifier(item.tenant_id),
+            "run_id": _identifier(item.run_id),
+        }
+        trace_context = validate_trace_context(item.trace_context)
+        if trace_context is not None:
+            payload["trace_context"] = trace_context
+        if item.enqueued_at is not None:
+            payload["enqueued_at"] = item.enqueued_at
+        return json.dumps(payload, separators=(",", ":"))
 
     @staticmethod
     def _decode_item(payload: str) -> QueueItem:
-        """解析并校验不含敏感信息的队列项。"""
+        """解析并校验不含敏感信息的队列项；缺 trace_context 的旧负载兼容。"""
 
         try:
             data = json.loads(payload)
+            trace_context = data.get("trace_context")
             return QueueItem(
                 tenant_id=uuid.UUID(str(data["tenant_id"])),
                 run_id=uuid.UUID(str(data["run_id"])),
+                trace_context=validate_trace_context(trace_context)
+                if isinstance(trace_context, str)
+                else None,
+                enqueued_at=str(data["enqueued_at"]) if data.get("enqueued_at") else None,
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise ValueError("Agent queue payload is invalid") from error
+
+    async def record_consumption(self) -> None:
+        """记录实际取得租约并开始执行的任务数，保留两分钟供运营读取。"""
+
+        key = f"agent:consumed:{int(datetime.now(UTC).timestamp()) // 60}"
+        await self._redis.incr(key)
+        await self._redis.expire(key, 180)
 
     async def publish(self, tenant_id: uuid.UUID, run_id: uuid.UUID, payload: str) -> None:
         """发布已经持久化的事件；Redis 失败由上层按可重放语义处理。"""

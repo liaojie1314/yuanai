@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
@@ -54,6 +55,7 @@ class ToolErrorCode(StrEnum):
     OUTPUT_TOO_LARGE = "TOOL_OUTPUT_TOO_LARGE"
     CALCULATION_FAILED = "TOOL_CALCULATION_FAILED"
     INVALID_TIMEZONE = "TOOL_INVALID_TIMEZONE"
+    DOMAIN_DENIED = "DOMAIN_DENIED"
     FILE_CONTEXT_REQUIRED = "TOOL_FILE_CONTEXT_REQUIRED"
     FILE_NOT_FOUND = "TOOL_FILE_NOT_FOUND"
 
@@ -113,6 +115,10 @@ class ToolSpec(BaseModel):
     input_schema: dict[str, object]
     output_schema: dict[str, object] | None = None
     risk_level: ToolRisk
+    # 该工具允许处理的最高数据分级；policy ceiling 超过即拒绝。
+    data_classification: Literal["public", "personal", "sensitive", "restricted"] = "personal"
+    # 由可信注册代码声明实际数据目的地区，未知时不能从进程执行位置推断。
+    data_region: str | None = Field(default=None, min_length=1, max_length=64)
     execution_location: Literal["cloud", "desktop", "either"]
     timeout_seconds: int = Field(default=30, ge=0, le=300)
     idempotent: bool = True
@@ -164,6 +170,11 @@ class ToolResult(BaseModel):
     error: ToolErrorPayload | None = None
 
 
+ALLOWED_TOOL_DOMAINS: ContextVar[list[str] | None] = ContextVar(
+    "allowed_tool_domains", default=None
+)
+
+
 class ToolContext:
     """为需要租户或数据库访问的工具提供受限执行上下文。"""
 
@@ -172,7 +183,9 @@ class ToolContext:
         *,
         user_id: uuid.UUID | None = None,
         db: AsyncSession | None = None,
+        allowed_domains: list[str] | None = None,
     ) -> None:
+        self.allowed_domains = allowed_domains
         self.user_id = user_id
         self.db = db
 

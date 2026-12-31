@@ -8,7 +8,7 @@
   ``s3.complete_multipart_upload`` 合并对象、落库 ``File``。
 - **秒传**：POST ``/files/check-hash`` 校验 hash → 命中返回既有 File；未命中 404。
 - **断点**：前端在同一 hash 上再次 POST ``/files/upload-session`` 会拿到既有的 pending 会话
-  （find-or-create 幂等）；GET ``/files/upload-session/{sid}`` 拉回已上传分片列表继续上传。
+  （查找或创建，保持幂等）；GET ``/files/upload-session/{sid}`` 拉回已上传分片列表继续上传。
 """
 
 import uuid
@@ -21,19 +21,17 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext, require_storage_write
 from app.core.config import settings
 from app.models.file import File
 from app.models.upload_session import FileUploadSession
 from app.services.file_extract_service import extract_preview
+from app.services.governance.tenant_service import tenant_namespace
 from app.services.storage_service import storage
 
 router = APIRouter(prefix="/files", tags=["files"])
 
 SESSION_TTL_HOURS = 24
-
-
-# ── 响应 Schema ───────────────────────────────────────────────────────────────
 
 
 class FileResponse(BaseModel):
@@ -66,9 +64,6 @@ class UploadSessionResponse(BaseModel):
     expires_at: datetime
 
 
-# ── 请求 Schema ───────────────────────────────────────────────────────────────
-
-
 class CheckHashRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
 
@@ -85,20 +80,22 @@ class CreateUploadSessionRequest(BaseModel):
     file_hash: str | None = None
 
 
-# ── 辅助函数 ──────────────────────────────────────────────────────────────────
-
-
 def _ext_from_filename(filename: str) -> str:
     """从文件名提取扩展名（不含点），无扩展名时返回空串。"""
     parts = filename.rsplit(".", 1)
     return parts[1] if len(parts) == 2 else ""
 
 
-def _build_object_key(user_id: uuid.UUID, filename: str) -> str:
-    """生成对象存储 key：``files/{user_id}/{uuid}.{ext}``。"""
+def _build_object_key(namespace: str, user_id: uuid.UUID, filename: str) -> str:
+    """生成对象存储 key：``tenant/{namespace}/files/{user_id}/{uuid}.{ext}``。
+
+    新上传一律挂租户命名空间前缀；存量 key（无前缀）不迁移，读取走落库的
+    s3_key 原样访问，两种前缀天然兼容。
+    """
     ext = _ext_from_filename(filename)
     file_id = uuid.uuid4()
-    return f"files/{user_id}/{file_id}.{ext}" if ext else f"files/{user_id}/{file_id}"
+    base = f"tenant/{namespace}/files/{user_id}/{file_id}"
+    return f"{base}.{ext}" if ext else base
 
 
 def _build_file_response(file: File) -> FileResponse:
@@ -126,9 +123,6 @@ def _session_response(session: FileUploadSession) -> UploadSessionResponse:
 
 def _is_expired(session: FileUploadSession) -> bool:
     return datetime.now(UTC) > session.expires_at
-
-
-# ── 端点 ──────────────────────────────────────────────────────────────────────
 
 
 @router.post("/check-hash", response_model=FileResponse)
@@ -198,6 +192,7 @@ async def upload_file(
     file: UploadFile,
     current_user: CurrentUser,
     db: DB,
+    ctx: TenantContext,
     file_hash: str | None = Form(default=None),
 ) -> FileResponse:
     """直接上传（≤ ``max_direct_upload_bytes``）。超限时提示切换分片上传。"""
@@ -216,11 +211,13 @@ async def upload_file(
 
     filename = file.filename or "upload"
     content_type = file.content_type or "application/octet-stream"
-    key = _build_object_key(current_user.id, filename)
+    key = _build_object_key(await tenant_namespace(db, ctx[0]), current_user.id, filename)
+    await require_storage_write(current_user, db)
     await storage.put_object(key, content, content_type)
 
     db_file = File(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         filename=filename,
         mime_type=content_type,
         size_bytes=len(content),
@@ -235,7 +232,7 @@ async def upload_file(
 
 @router.post("/upload-session", response_model=UploadSessionResponse, status_code=201)
 async def create_upload_session(
-    req: CreateUploadSessionRequest, current_user: CurrentUser, db: DB
+    req: CreateUploadSessionRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> UploadSessionResponse:
     """创建（或复用）分片上传会话 — 幂等：同用户同 hash 的未过期 pending 会话直接返回。"""
     if req.size_bytes > settings.max_upload_size_bytes:
@@ -253,7 +250,7 @@ async def create_upload_session(
             400, {"code": "INVALID_TOTAL_CHUNKS", "message": "total_chunks 必须 ≥ 1"}
         )
 
-    # find-or-create：命中相同 hash 的活跃会话则复用（断点续传的关键）
+    # 命中相同 hash 的活跃会话则复用，保持断点续传的幂等性
     if req.file_hash:
         existing = await db.execute(
             select(FileUploadSession).where(
@@ -274,7 +271,8 @@ async def create_upload_session(
             await db.commit()
 
     # 新建：先生成 S3 multipart upload_id，再落库
-    key = _build_object_key(current_user.id, req.filename)
+    key = _build_object_key(await tenant_namespace(db, ctx[0]), current_user.id, req.filename)
+    await require_storage_write(current_user, db)
     upload_id = await storage.create_multipart(key, req.mime_type)
 
     session = FileUploadSession(
@@ -331,6 +329,7 @@ async def upload_chunk(
 
     # S3 分片编号从 1 开始
     part_number = chunk_index + 1
+    await require_storage_write(current_user, db)
     etag = await storage.upload_part(session.s3_key, session.s3_upload_id, part_number, data)
 
     # 幂等：若客户端重传同一个分片，覆盖既有 ETag 记录
@@ -352,7 +351,7 @@ async def upload_chunk(
     status_code=201,
 )
 async def complete_upload_session(
-    session_id: uuid.UUID, current_user: CurrentUser, db: DB
+    session_id: uuid.UUID, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> FileResponse:
     """通知后端所有分片已上传，触发 S3 合并并落库 File。"""
     session = await _load_session(session_id, current_user, db)
@@ -376,12 +375,14 @@ async def complete_upload_session(
         )
 
     # 触发 S3 合并
+    await require_storage_write(current_user, db)
     await storage.complete_multipart(
         session.s3_key, session.s3_upload_id, list(session.s3_parts or [])
     )
 
     db_file = File(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         filename=session.filename,
         mime_type=session.mime_type,
         size_bytes=session.size_bytes,
@@ -403,9 +404,6 @@ async def abort_upload_session(session_id: uuid.UUID, current_user: CurrentUser,
         await storage.abort_multipart(session.s3_key, session.s3_upload_id)
     session.status = "aborted"
     await db.commit()
-
-
-# ── 会话加载与权限校验 ────────────────────────────────────────────────────────
 
 
 async def _load_session(

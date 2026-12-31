@@ -21,6 +21,9 @@ const automation = {
   maxSteps: 12,
   timezone: 'UTC',
   status: 'active' as const,
+  budgetPerRunCny: null,
+  budgetDailyCny: null,
+  budgetMonthlyCny: null,
   trigger: {
     id: 'trigger-1',
     automationId: 'automation-1',

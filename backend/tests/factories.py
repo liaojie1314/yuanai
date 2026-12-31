@@ -26,5 +26,5 @@ class ConversationFactory(factory.Factory):
 
     id = factory.LazyFunction(uuid.uuid4)
     title = "测试对话"
-    model = "gpt-4o"
+    model = "agnes-2.5-flash"
     is_pinned = False

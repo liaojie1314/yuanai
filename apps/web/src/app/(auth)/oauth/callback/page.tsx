@@ -1,11 +1,15 @@
 'use client'
 
-import { useEffect, useRef, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import { useAuthStore } from '@yuanai/core/stores'
 import { getMeWithToken } from '@yuanai/core/api'
 import { useToast } from '@/hooks/useToast'
+import type { MfaRequiredResponse } from '@yuanai/types'
+import { MfaPanel } from '@/components/auth/MfaPanel'
+import { useTranslations } from '@/i18n/client'
+import { resolveApiErrorMessage } from '@/lib/apiError'
 
 /**
  * 三方登录（GitHub / Google 等）回调页，provider 无关。
@@ -24,6 +28,9 @@ export default function OAuthCallbackPage(): JSX.Element {
   const searchParams = useSearchParams()
   const setAuth = useAuthStore((s) => s.setAuth)
   const toast = useToast()
+  const t = useTranslations('mfa')
+  const translate = useTranslations()
+  const [pending, setPending] = useState<MfaRequiredResponse | null>(null)
   // React Strict Mode 会双执行 effect，用 ref 确保 token 只消费一次
   const consumed = useRef(false)
 
@@ -35,6 +42,14 @@ export default function OAuthCallbackPage(): JSX.Element {
     const refreshToken = searchParams.get('refresh_token')
     const error = searchParams.get('error')
     const errorDescription = searchParams.get('error_description')
+    const mfaToken = searchParams.get('mfa_token')
+    const enrollmentRequired = searchParams.get('enrollment_required') === '1'
+    window.history.replaceState(null, '', window.location.pathname)
+
+    if (mfaToken) {
+      setPending({ mfaRequired: true, mfaToken, enrollmentRequired })
+      return
+    }
 
     if (error) {
       toast.error(errorDescription ?? '三方登录失败，请重试')
@@ -54,11 +69,23 @@ export default function OAuthCallbackPage(): JSX.Element {
         setAuth(user, accessToken, refreshToken, true)
         router.replace('/chat')
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : '获取用户信息失败')
+        toast.error(resolveApiErrorMessage(err, translate))
         router.replace('/login')
       }
     })()
-  }, [router, searchParams, setAuth, toast])
+  }, [router, searchParams, setAuth, toast, translate])
+
+  if (pending)
+    return (
+      <main style={{ maxWidth: 480, margin: '48px auto', padding: 24 }}>
+        <MfaPanel
+          pending={pending}
+          remember
+          onAuthenticated={() => router.replace('/chat')}
+          onCancel={() => router.replace('/login')}
+        />
+      </main>
+    )
 
   return (
     <div
@@ -73,7 +100,7 @@ export default function OAuthCallbackPage(): JSX.Element {
       }}
     >
       <Loader2 size={20} className="ch-spin" />
-      <span>正在完成登录…</span>
+      <span>{t('working')}</span>
     </div>
   )
 }

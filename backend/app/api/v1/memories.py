@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.models.memory import Memory, MemoryStatus
 from app.schemas.memory import (
     MEMORY_SEARCH_MAX_QUERY_CHARS,
@@ -52,12 +52,14 @@ def _local_memory_failure(error: LocalMemoryUnavailableError) -> HTTPException:
 
 @router.post("", response_model=MemoryResponse, status_code=201)
 async def create_memory(
-    request: MemoryCreateCandidate, current_user: CurrentUser, db: DB
+    request: MemoryCreateCandidate, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> Memory:
     """创建待确认记忆，不允许请求直接绕过候选状态。"""
 
     try:
-        memory = await create_candidate(user_id=current_user.id, request=request, db=db)
+        memory = await create_candidate(
+            user_id=current_user.id, tenant_id=ctx[0], request=request, db=db
+        )
     except MemoryNotFoundError as error:
         raise HTTPException(status_code=404, detail="ASSISTANT_NOT_FOUND") from error
     except MemoryPolicyError as error:

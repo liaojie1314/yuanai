@@ -31,7 +31,7 @@ from app.services.skill_validation import (
     parse_manifest,
     validate_manifest_tools,
 )
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.registry import ToolRegistry
 
 
@@ -58,7 +58,7 @@ async def list_skills(*, user_id: uuid.UUID, db: AsyncSession) -> list[Skill]:
 
 
 async def create_skill_draft(
-    *, user_id: uuid.UUID, request: SkillDraftCreate, db: AsyncSession
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, request: SkillDraftCreate, db: AsyncSession
 ) -> Skill:
     """创建稳定 Skill 身份及其首个不可变草稿版本。"""
 
@@ -69,7 +69,11 @@ async def create_skill_draft(
     if existing is not None:
         raise SkillStateError("SKILL_SLUG_ALREADY_EXISTS")
     skill = Skill(
-        user_id=user_id, slug=manifest.id, name=manifest.name, description=manifest.description
+        user_id=user_id,
+        tenant_id=tenant_id,
+        slug=manifest.id,
+        name=manifest.name,
+        description=manifest.description,
     )
     skill.versions.append(_draft_version(manifest=manifest, request=request))
     db.add(skill)
@@ -112,7 +116,7 @@ async def validate_skill_version(
     await db.flush()
     try:
         manifest = parse_manifest(version.manifest_text, version.skill_md)
-        result = validate_manifest_tools(manifest, registry or build_phase6_registry())
+        result = validate_manifest_tools(manifest, registry or build_agent_registry())
     except SkillManifestError as error:
         version.status = SkillVersionStatus.rejected
         version.validation_result = {"valid": False}
@@ -153,7 +157,7 @@ async def evaluate_skill_version(
     cases = run_static_contract_cases(
         version=version,
         active_version=_active_version(skill),
-        registry=registry or build_phase6_registry(),
+        registry=registry or build_agent_registry(),
     )
     duration_ms = int((time.perf_counter() - started) * 1000)
     passed_cases = sum(1 for case in cases if case.passed)

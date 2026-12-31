@@ -36,6 +36,7 @@ from app.models.automation import (
     AutomationTriggerType,
     WebhookEndpoint,
 )
+from app.models.user import User
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.queue import AgentQueue
 from app.services.automation_service import (
@@ -45,6 +46,7 @@ from app.services.automation_service import (
     enqueue_claimed_runs,
     get_automation,
 )
+from app.services.governance import model_registry_service
 from app.services.secret_store import (
     SecretStoreUnavailableError,
     TenantSecretStore,
@@ -270,6 +272,7 @@ async def create_webhook_endpoint(
     secret_ref = await _store_secret(user_id, secret, store=store)
     endpoint = WebhookEndpoint(
         automation_id=automation.id,
+        tenant_id=automation.tenant_id,
         public_id=secrets.token_urlsafe(32),
         secret_ref=secret_ref,
         secret_prefix=secret[:_SECRET_PREFIX_LENGTH],
@@ -408,7 +411,8 @@ async def deliver_webhook_event(
     payload = _parse_payload(body)
     if automation.status is not AutomationStatus.active:
         raise AutomationStateError("AUTOMATION_NOT_ACTIVE")
-    if not is_agent_enabled_for(automation.user_id):
+    user = await db.get(User, automation.user_id)
+    if user is None or not await is_agent_enabled_for(db, user):
         raise AgentUnavailableError("AGENT_UNAVAILABLE")
 
     return await _trigger_run(
@@ -480,15 +484,24 @@ async def _trigger_run(
     now = datetime.now(UTC)
     agent_run = AgentRun(
         user_id=automation.user_id,
+        tenant_id=automation.tenant_id,
         assistant_id=automation.assistant_id,
         goal=build_webhook_goal(automation.goal, payload),
         model=automation.model or automation.assistant.default_model,
         max_steps=automation.max_steps,
         idempotency_key=key,
     )
+    user = await db.get(User, automation.user_id)
+    if user is None:
+        raise AgentUnavailableError("AGENT_UNAVAILABLE")
+    try:
+        await model_registry_service.prepare_run(db, agent_run, user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise AgentUnavailableError(error.code) from error
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=automation.user_id,
+        tenant_id=automation.tenant_id,
         agent_run=agent_run,
         occurrence_key=key,
         scheduled_for=now,

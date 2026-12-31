@@ -1,3 +1,5 @@
+import type { UserRole } from './governance'
+
 // ============ 枚举 ============
 
 /** 消息角色枚举 */
@@ -27,6 +29,10 @@ export interface User {
   githubId?: string | null
   /** 已关联的 Google 用户 ID（OpenID sub）；未绑定为 null */
   googleId?: string | null
+  /** 当前后端角色；旧客户端 fixture 可以省略。 */
+  role?: UserRole
+  /** 是否已绑定两步验证；旧客户端 fixture 可以省略。 */
+  mfaEnabled?: boolean
   createdAt: string
 }
 
@@ -90,6 +96,28 @@ export interface AuthResponse {
   /** 固定为 "bearer" */
   token_type: string
   user: User
+}
+
+/** 主认证通过后的短时 MFA 质询，不构成普通登录状态。 */
+export interface MfaRequiredResponse {
+  mfaRequired: true
+  mfaToken: string
+  enrollmentRequired: boolean
+}
+
+/** 主认证可能返回正式会话或用途受限的两步验证质询。 */
+export type AuthResult = AuthResponse | MfaRequiredResponse
+
+/** 首次绑定只在客户端内存使用的验证器信息。 */
+export interface MfaSetupResponse {
+  secret: string
+  otpauthUri: string
+}
+
+/** 绑定完成后的一次性恢复码和经过 MFA 的正式会话。 */
+export interface MfaEnableResponse {
+  recoveryCodes: string[]
+  auth: AuthResponse
 }
 
 /** 可以作为扫码登录目标的客户端平台。 */
@@ -1205,3 +1233,4 @@ export interface SkillSuggestion {
 
 export * from './knowledge'
 export * from './automation'
+export * from './governance'

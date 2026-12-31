@@ -34,7 +34,7 @@ def _run(user_id: uuid.UUID | None = None) -> tuple[AgentRun, AgentStep]:
         user_id=owner,
         assistant_id=uuid.uuid4(),
         goal="test",
-        model="test-model",
+        model="agnes-2.5-flash",
         steps=[step],
         status=AgentRunStatus.waiting_approval,
     )

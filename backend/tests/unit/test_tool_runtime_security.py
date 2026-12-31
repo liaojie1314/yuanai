@@ -18,6 +18,7 @@ from app.models.tool_runtime import (
     ToolExecutionStatus,
 )
 from app.services.agent.approval_service import ApprovalService
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.tool_runtime_service import (
     ToolRuntimeError,
     ToolRuntimeService,
@@ -49,6 +50,7 @@ def _secret_registry() -> ToolRegistry:
                 "additionalProperties": False,
             },
             risk_level=ToolRisk.external_side_effect,
+            data_region="local",
             execution_location="cloud",
             side_effect=SideEffect.external,
         ),
@@ -67,6 +69,7 @@ def _scoped_registry() -> ToolRegistry:
             description="测试连接 scope",
             input_schema={"type": "object", "additionalProperties": False},
             risk_level=ToolRisk.read,
+            data_region="local",
             execution_location="cloud",
             required_scopes={"account.read"},
         ),
@@ -103,12 +106,14 @@ async def _create_scoped_execution(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
+    tenant_id: uuid.UUID,
     connection_id: uuid.UUID | None = None,
 ) -> object:
     """创建需要 scope 的手动执行请求。"""
 
     return await service.create_manual_execution(
         user_id=user_id,
+        tenant_id=tenant_id,
         tool_name="scoped_tool",
         arguments={},
         execution_location="cloud",
@@ -127,25 +132,29 @@ async def test_manual_execution_without_connection_rejects_required_scope(
 
     service = ToolRuntimeService(_scoped_registry())
 
-    with pytest.raises(ToolRuntimeError, match="TOOL_CONNECTION_SCOPE_REQUIRED"):
-        await _create_scoped_execution(service, db, user_id=test_user.id)
+    with pytest.raises(ToolRuntimeError, match="TOOL_SCOPE_UNVERIFIED"):
+        await _create_scoped_execution(
+            service, db, user_id=test_user.id, tenant_id=test_user.tenant_id
+        )
 
 
 @pytest.mark.asyncio
-async def test_manual_execution_allows_required_scope_from_active_connection(
+async def test_manual_execution_rejects_unverified_scope_from_active_connection(
     db: AsyncSession, test_user
 ) -> None:
-    """有效连接具备全部所需 scope 时允许手动执行。"""
+    """活动连接自报的 scope 不能成为第三方授权证明。"""
 
     connection = await _add_connection(db, user_id=test_user.id, scopes=["account.read"])
     service = ToolRuntimeService(_scoped_registry())
 
-    execution = await _create_scoped_execution(
-        service, db, user_id=test_user.id, connection_id=connection.id
-    )
-
-    assert execution.status is ToolExecutionStatus.succeeded
-    assert execution.connection_id == connection.id
+    with pytest.raises(ToolRuntimeError, match="TOOL_SCOPE_UNVERIFIED"):
+        await _create_scoped_execution(
+            service,
+            db,
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            connection_id=connection.id,
+        )
 
 
 @pytest.mark.asyncio
@@ -162,7 +171,11 @@ async def test_manual_execution_rejects_revoked_connection(db: AsyncSession, tes
 
     with pytest.raises(ToolRuntimeError, match="TOOL_CONNECTION_NOT_AUTHORIZED"):
         await _create_scoped_execution(
-            service, db, user_id=test_user.id, connection_id=connection.id
+            service,
+            db,
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            connection_id=connection.id,
         )
 
 
@@ -181,13 +194,18 @@ async def test_manual_execution_rejects_cross_tenant_connection(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.flush()
     connection = await _add_connection(db, user_id=other_user.id, scopes=["account.read"])
     service = ToolRuntimeService(_scoped_registry())
 
     with pytest.raises(ToolRuntimeError, match="TOOL_CONNECTION_NOT_AUTHORIZED"):
         await _create_scoped_execution(
-            service, db, user_id=test_user.id, connection_id=connection.id
+            service,
+            db,
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            connection_id=connection.id,
         )
 
 
@@ -201,6 +219,7 @@ async def test_execution_sanitizes_arguments_and_detects_idempotency_conflict(
     arguments = {"token": "super-secret", "value": 1}
     first = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="secret_tool",
         arguments=arguments,
         execution_location="cloud",
@@ -209,6 +228,7 @@ async def test_execution_sanitizes_arguments_and_detects_idempotency_conflict(
     )
     duplicate = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="secret_tool",
         arguments=arguments,
         execution_location="cloud",
@@ -222,6 +242,7 @@ async def test_execution_sanitizes_arguments_and_detects_idempotency_conflict(
     with pytest.raises(ToolRuntimeError, match="TOOL_IDEMPOTENCY_CONFLICT"):
         await service.create_execution(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             tool_name="secret_tool",
             arguments={"token": "different", "value": 1},
             execution_location="cloud",
@@ -239,6 +260,7 @@ async def test_execution_persists_the_unified_tool_result_contract(
     service = ToolRuntimeService()
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="calculate",
         arguments={"expression": "2 + 3"},
         execution_location="cloud",
@@ -267,6 +289,7 @@ async def test_expired_artifact_is_unreadable_and_purgeable(db: AsyncSession, te
     service = ToolRuntimeService()
     artifact = await service.create_artifact(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         data=b"expired report",
         name="expired-report.txt",
         mime_type="text/plain",
@@ -298,6 +321,7 @@ async def test_generated_document_artifact_round_trips_through_storage(
     service = ToolRuntimeService()
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="docx_write",
         arguments={"name": "测试报告.docx", "blocks": [{"text": "正文段落。"}]},
         execution_location="cloud",
@@ -338,6 +362,7 @@ async def test_corrupt_base64_payload_does_not_register_an_artifact(
     service = ToolRuntimeService()
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="docx_write",
         arguments={"name": "坏文档.docx", "blocks": []},
         execution_location="cloud",
@@ -374,6 +399,7 @@ async def test_manual_side_effect_waits_without_calling_handler(
             description="测试外部副作用",
             input_schema={"type": "object", "additionalProperties": False},
             risk_level=ToolRisk.external_side_effect,
+            data_region="local",
             execution_location="cloud",
             side_effect=SideEffect.external,
         ),
@@ -383,6 +409,7 @@ async def test_manual_side_effect_waits_without_calling_handler(
 
     execution = await service.create_manual_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="external_write",
         arguments={},
         execution_location="cloud",
@@ -414,6 +441,7 @@ async def test_manual_side_effect_executes_after_approval(db: AsyncSession, test
             description="测试审批后执行",
             input_schema={"type": "object", "additionalProperties": False},
             risk_level=ToolRisk.external_side_effect,
+            data_region="local",
             execution_location="cloud",
             side_effect=SideEffect.external,
         ),
@@ -424,6 +452,7 @@ async def test_manual_side_effect_executes_after_approval(db: AsyncSession, test
 
     execution = await service.create_manual_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="external_publish",
         arguments={},
         execution_location="cloud",
@@ -456,10 +485,12 @@ async def test_artifact_and_node_records_are_tenant_scoped(db: AsyncSession, tes
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other_user)
+    await ensure_personal_tenant(db, other_user)
     await db.flush()
     service = ToolRuntimeService()
     artifact = await service.create_artifact(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         data=b"report",
         name="../report.txt",
         mime_type="text/plain",
@@ -470,6 +501,7 @@ async def test_artifact_and_node_records_are_tenant_scoped(db: AsyncSession, tes
 
     node, _pairing_code = await service.create_pairing(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="Test Desktop",
         platform="linux",
         app_version="0.1.0",
@@ -478,6 +510,7 @@ async def test_artifact_and_node_records_are_tenant_scoped(db: AsyncSession, tes
     )
     execution = await service.create_execution(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="calculate",
         arguments={"expression": "1 + 1"},
         execution_location="cloud",

@@ -7,7 +7,7 @@ from app.models.skill import SkillVersion
 from app.services.skill_evaluation import run_static_contract_cases
 from app.services.skill_experience import _cluster_runs
 from app.services.skill_validation import content_digest
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.contracts import ToolRisk
 
 _SKILL_MD = "# Research Brief\n按步骤调用 `calculate` 得到结果。"
@@ -52,7 +52,7 @@ def _results(
     version: SkillVersion, active_version: SkillVersion | None = None
 ) -> dict[str, tuple[bool, str]]:
     cases = run_static_contract_cases(
-        version=version, active_version=active_version, registry=build_phase6_registry()
+        version=version, active_version=active_version, registry=build_agent_registry()
     )
     return {case.name: (case.passed, case.detail) for case in cases}
 

@@ -13,6 +13,7 @@ from app.core.security import create_access_token
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 class TestCreateShareLink:
@@ -23,7 +24,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="分享测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="分享测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -48,7 +54,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="加密分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="加密分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -69,7 +80,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="限期")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="限期",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -90,7 +106,12 @@ class TestCreateShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="原标题")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="原标题",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -120,7 +141,7 @@ class TestCreateShareLink:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "他人对话"},
+            json={"model": "agnes-2.5-flash", "title": "他人对话"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -134,6 +155,7 @@ class TestCreateShareLink:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         other_token = create_access_token(str(other.id))
@@ -153,7 +175,12 @@ class TestGetShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -176,7 +203,12 @@ class TestGetShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="未分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="未分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -195,7 +227,12 @@ class TestRevokeShareLink:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="待撤销")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="待撤销",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -224,7 +261,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="公开分享")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="公开分享",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -269,7 +311,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="有密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="有密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -294,7 +341,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="需密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="需密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -317,7 +369,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="解锁测试")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="解锁测试",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)
@@ -342,7 +399,12 @@ class TestPublicShareRead:
         test_user: User,
         db: AsyncSession,
     ) -> None:
-        conv = Conversation(user_id=test_user.id, model="gpt-4o", title="错密码")
+        conv = Conversation(
+            user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
+            model="agnes-2.5-flash",
+            title="错密码",
+        )
         db.add(conv)
         await db.commit()
         await db.refresh(conv)

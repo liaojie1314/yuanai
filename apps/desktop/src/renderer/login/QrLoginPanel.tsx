@@ -6,6 +6,7 @@ import {
   createQrLoginChallenge,
   exchangeQrLoginChallenge,
   getQrLoginStatus,
+  MfaRequiredError,
 } from '@yuanai/core/api'
 import { useAuthStore } from '@yuanai/core/stores'
 import type { QrLoginChallenge } from '@yuanai/types'
@@ -13,7 +14,7 @@ import type { QrLoginChallenge } from '@yuanai/types'
 import '../shared/i18n'
 
 type QrPanelState = 'creating' | 'waiting' | 'exchanging' | 'denied' | 'expired' | 'error'
-type QrFailureReason = 'rate-limited' | 'unavailable'
+type QrFailureReason = 'rate-limited' | 'unavailable' | 'mfa-required'
 
 interface QrLoginPanelProps {
   onBack(): void
@@ -104,8 +105,9 @@ export function QrLoginPanel({ onBack }: QrLoginPanelProps): ReactElement {
           authorizationCode: result.authorizationCode,
         })
         setAuth(response.user, response.access_token, response.refresh_token, true)
-      } catch {
-        if (!exchangeStarted.current) setState('error')
+      } catch (error) {
+        setFailureReason(error instanceof MfaRequiredError ? 'mfa-required' : 'unavailable')
+        setState('error')
       } finally {
         polling = false
       }
@@ -192,6 +194,7 @@ function getStateMessage(
     case 'expired':
       return translate('auth.qrExpired')
     case 'error':
+      if (failureReason === 'mfa-required') return translate('mfa.desktopRequired')
       return failureReason === 'rate-limited'
         ? translate('auth.qrRateLimited')
         : translate('auth.qrFailed')

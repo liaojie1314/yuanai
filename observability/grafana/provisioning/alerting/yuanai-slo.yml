@@ -1,0 +1,167 @@
+# Grafana 告警规则；目标与处置方法见 docs/slo.md 和 docs/runbooks/。
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: yuanai-agent-slo
+    folder: yuanai
+    interval: 1m
+    rules:
+      - title: Run 失败率高（5m 窗口 > 20%）
+        uid: yuanai-run-failure-rate
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prom
+            model:
+              editorMode: code
+              expr: 'sum(rate(agent_runs_total{status="failed"}[5m])) / clamp_min(sum(rate(agent_runs_total{status=~"succeeded|failed|cancelled"}[5m])), 1e-9)'
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.2] }
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Run 失败率超过 20%
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
+        labels:
+          severity: warning
+
+      - title: Run 时长 P95 劣化（> 300s）
+        uid: yuanai-run-p95-duration
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prom
+            model:
+              editorMode: code
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(agent_run_duration_seconds_bucket[5m])))'
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [300] }
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Run P95 时长超过 300 秒
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
+        labels:
+          severity: warning
+
+      - title: 审批滞留（等待 P95 > 600s）
+        uid: yuanai-approval-stall
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prom
+            model:
+              editorMode: code
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(agent_approval_wait_seconds_bucket[10m])))'
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [600] }
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: 审批等待 P95 超过 10 分钟
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=2
+        labels:
+          severity: warning
+
+      - title: 恢复风暴（10m 内 > 5 次）
+        uid: yuanai-recovery-storm
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prom
+            model:
+              editorMode: code
+              expr: 'sum(increase(agent_recovery_total[10m]))'
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0m
+        annotations:
+          summary: Run 崩溃自动恢复 10 分钟内超过 5 次
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=1
+        labels:
+          severity: critical
+
+      - title: 预算异常拦截（1h 内 > 10 次）
+        uid: yuanai-budget-blocks
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prom
+            model:
+              editorMode: code
+              expr: 'sum(increase(gov_budget_blocks_total[1h]))'
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10] }
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0m
+        annotations:
+          summary: 预算硬上限 1 小时内拦截超过 10 次
+          runbook_url: http://127.0.0.1:3002/d/yuanai-runbooks?viewPanel=3
+        labels:
+          severity: warning

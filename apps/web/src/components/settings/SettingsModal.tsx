@@ -44,6 +44,7 @@ import type { FontSize, Density, ThemeChoice } from '@yuanai/core/stores'
 import type { UserPreferences } from '@yuanai/core/api'
 import { requestNotificationPermission } from '@/lib/notifications'
 import { ensurePushSubscribed, removePushSubscription } from '@/lib/push'
+import { MfaSettings } from './MfaSettings'
 
 // ── Types ──────────────────────────────────────────────────────
 type Section = 'profile' | 'security' | 'appearance' | 'notifications' | 'language' | 'about'
@@ -891,6 +892,8 @@ export default function SettingsModal({
                     </div>
                   ))}
                 </div>
+
+                <MfaSettings />
 
                 <div className="st-blk danger">
                   <div className="st-blk-hd">

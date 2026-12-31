@@ -8,6 +8,9 @@ import signal
 import uuid
 from collections.abc import Awaitable, Callable
 
+from opentelemetry import context as otel_context
+from opentelemetry import trace
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -17,7 +20,10 @@ from app.models.agent_run import AgentRun, AgentRunStatus
 from app.models.approval import ApprovalRequest, ApprovalStatus
 from app.models.assistant import Assistant
 from app.models.persona import AssistantPersona
-from app.services.agent.coordinator import AgentCoordinator
+from app.models.user import User
+from app.observability.tracing import extract_queue_context, flush
+from app.observability.tracing import setup as setup_tracing
+from app.services.agent.coordinator import AgentCoordinator, CoordinatorBudget
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import (
     LEASE_RENEW_INTERVAL_SECONDS,
@@ -26,7 +32,7 @@ from app.services.agent.queue import (
 )
 from app.services.memory_queue import enqueue_extraction
 from app.services.persona_service import build_persona_fragment
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +77,24 @@ class AgentRunCancelledError(RuntimeError):
 
 
 async def execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
+    """在队列项携带的 trace 上下文中执行一次有界 Agent 任务。
+
+    ``trace_context`` 存在时恢复 W3C 链路（agent.run 等子 span 串联到入队侧）；
+    旧负载无该字段时完全 no-op。
+    """
+
+    context = extract_queue_context(item.trace_context)
+    attached = otel_context.attach(context)
+    try:
+        with trace.get_tracer(__name__).start_as_current_span(
+            "worker.execute", attributes={"run_id": str(item.run_id)}
+        ):
+            await _execute_agent_run(item, token)
+    finally:
+        otel_context.detach(attached)
+
+
+async def _execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
     """加载租户 Run 并通过 AgentCoordinator 执行一次有界 Agent 任务。"""
 
     async with AsyncSessionLocal() as db:
@@ -96,9 +120,27 @@ async def execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
             run.error_message = "Agent assistant is unavailable"
             await db.commit()
             return
+        user = await db.get(User, run.user_id)
+        if user is None:
+            run.error_code = "USER_NOT_FOUND"
+            run.error_message = "Run owner no longer exists"
+            await db.commit()
+            return
+        from decimal import Decimal
+
+        from app.core.config import settings
+
+        max_tokens = settings.agent_default_max_tokens
+        max_cost_cny = Decimal(str(settings.agent_default_max_cost_cny))
+        max_duration = float(settings.agent_default_max_duration_seconds)
         coordinator = AgentCoordinator(
-            tool_registry=build_phase6_registry(),
+            tool_registry=build_agent_registry(),
             event_store=EventStore(queue=AgentQueue(redis_client)),
+            budget=CoordinatorBudget(
+                max_tokens=max_tokens,
+                max_cost_cny=max_cost_cny,
+                max_duration_seconds=max_duration,
+            ),
         )
         approval = await db.scalar(
             select(ApprovalRequest)
@@ -180,6 +222,10 @@ class AgentWorker:
         )
         try:
             await token.raise_if_cancelled()
+            try:
+                await self._queue.record_consumption()
+            except (RedisError, OSError):
+                logger.warning("Agent consumption telemetry unavailable", exc_info=True)
             await self._handler(item, token)
         except AgentRunCancelledError:
             logger.info("Agent Run %s cancelled", item.run_id)
@@ -233,11 +279,22 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
 
 
 async def main() -> None:
-    """启动独立 Agent worker 进程。"""
+    """启动独立 Agent worker 进程。
 
+    与 API 进程一致：未配置 OTLP 端点时追踪 no-op；配置了端点时 worker 侧
+    也初始化 provider，续链后的 agent.run span 才能真正导出。
+    """
+
+    from app.services.governance.heartbeat import start_heartbeat
+
+    setup_tracing(service_name="yuanai-agent-worker")
+    await start_heartbeat("agent_worker")
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
-    await AgentWorker(AgentQueue(redis_client)).run(stop_event)
+    try:
+        await AgentWorker(AgentQueue(redis_client)).run(stop_event)
+    finally:
+        flush()
 
 
 if __name__ == "__main__":

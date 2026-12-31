@@ -29,6 +29,7 @@ CURRENT_TIME_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local",
     timeout_seconds=5,
     idempotent=True,
 )

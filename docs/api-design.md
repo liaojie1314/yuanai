@@ -1301,6 +1301,102 @@ signature = HMAC-SHA256(secret, f"{timestamp}.{raw_body}").hexdigest()
 
 ---
 
+## 用户权限与紧急控制 `/me`
+
+以下接口仅处理当前用户及其租户的资源，不能通过请求参数指定其他用户。
+
+| 方法 | 路径                         | 输入                                                                                                  | 响应                                                    |
+| ---- | ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| GET  | `/me/permissions`            | 可选 `kind=tool\|connection\|device\|memory\|automation`、`limit`（1–100，默认50）、`offset`（默认0） | `items`、`total`、完整分类 `counts`、`agentPaused`      |
+| POST | `/me/agent-pause`            | `{ "paused": true }`，仅接受布尔值                                                                    | `{ "agentPaused": true }`                               |
+| POST | `/me/revoke-all/connections` | 无请求体                                                                                              | `{ "revoked": 2 }`，包含连接和独立 MCP 服务的实际处理数 |
+| POST | `/me/revoke-all/devices`     | 无请求体                                                                                              | `{ "revoked": 1 }`                                      |
+
+授权条目包含 `id`、`kind`、`name`、`scopes`、`executionLocation`、`grantedAt`、`expiresAt`、
+`lastUsedAt`、`lastRunId` 与 `revocable`。位置为 `cloud`、`desktop` 或 `per_tool`；
+最近使用未知时返回 `null`。响应不包含凭据、节点公钥、本机路径、记忆正文或自动化目标。
+记录只表示已配置的授权，实际执行仍须通过平台策略、助理策略和审批。
+
+个人暂停由运行时准入和步骤检查读取；暂停后的工具请求返回 `422 AGENT_PAUSED`。
+撤销复用既有连接和节点服务，写入逐资源审计，保留原执行历史。设备撤销还更新令牌版本、
+清除配对挑战并取消尚未开始的任务。重复撤销已经无可处理资源时返回 `revoked: 0`。
+用户主动诊断授权和撤销继续使用 `/me/diagnostics/grant` 与 `/me/diagnostics/{id}/revoke`。
+
+---
+
+## 个人用量与预算
+
+| 方法  | 路径                | 输入                                                                                               | 响应                                                                                                  |
+| ----- | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET   | `/me/usage`         | `period=today\|month`、`group_by=model\|assistant\|automation`、`limit`（1–100，默认20）、`offset` | 统计起点、UTC 时区、任务数、Token、模型费用、未结算预留、工具调用次数、当前文件字节数、分组及分组总数 |
+| GET   | `/me/budgets`       | 无                                                                                                 | `monthlyTokenLimit`、`monthlyCostCnyLimit`、`dailyCostCnyLimit`、`softWarnPercent`                    |
+| PUT   | `/me/budgets`       | 上述字段的局部更新                                                                                 | 保存后的完整预算                                                                                      |
+| PATCH | `/automations/{id}` | 在既有更新字段上增加 `budgetPerRunCny`、`budgetDailyCny`、`budgetMonthlyCny`                       | 自动化完整响应，包含三种预算                                                                          |
+
+费用来自独立 `AgentModelCall` 账本，删除 Run 不删除历史费用；响应金额为十进制字符串。
+`costCny` 与 `reservedCostCny` 分开返回，`breakdown` 含 `key`、`label`、`tokens`、`costCny`，
+`breakdownTotal` 为分页前的分组数。已删除资源的 `label` 可以为 `null`；查询及名称关联仅限本人和租户。
+文件占用为当前总量，工具调用为周期计数；当前费用不包含工具、沙箱、存储及其他第三方收费。
+
+预算金额支持非负十进制字符串，最多 8 位整数、4 位小数；Token 上限为非负整数且不超过
+2147483647，提醒阈值为 1–100 的整数。金额和 Token 的 `null` 表示清空，`0` 是有效零额度，
+未提交字段保持原值。个人预算拒绝未知字段与不合法数值；配置修改与运行时预留使用同一用户锁，
+并记录最小审计。自动化预算只更新自有、同租户定义，不会隐式改变状态或目标。
+
+## 数据权利与本机设备
+
+除专用注销回执外，以下接口均校验当前用户及其租户。任务响应包含 `id`、`operation`、
+`scope`、`status`、`progress`、`completedItems`、`totalItems`、`nodeId`、`error`、
+`createdAt`、`finishedAt`、`expiresAt` 和 `downloadAvailable`；状态为
+`pending`、`running`、`completed` 或 `failed`。错误只返回稳定错误码，不返回内部异常正文。
+
+| 方法      | 路径                            | 输入与返回                                                                          |
+| --------- | ------------------------------- | ----------------------------------------------------------------------------------- |
+| POST      | `/me/data/export`               | 无请求体；返回 202 与异步任务                                                       |
+| GET       | `/me/data/export/{id}`          | 导出任务摘要                                                                        |
+| GET       | `/me/data/export/{id}/download` | 仅本人可下载未过期的完成任务；返回 JSON 附件，`Cache-Control: no-store`             |
+| POST      | `/me/data/delete`               | `{ "scope": "conversations", "confirmed": true }`；返回 202 与任务                  |
+| GET       | `/me/data/jobs`                 | `limit` 为 1–100（默认 20），`offset` 默认 0；返回 `jobs` 与 `total`                |
+| GET       | `/me/data/jobs/{id}`            | 本人任务的持久进度                                                                  |
+| POST      | `/me/data/jobs/{id}/retry`      | 从失败任务的未完成部分重试                                                          |
+| GET       | `/me/data/jobs/{id}/receipt`    | 仅以 `X-Data-Receipt` 请求头读取对应注销任务摘要，不需要登录                        |
+| GET / PUT | `/me/retention`                 | 读取或局部修改 `conversationsDays`、`screenshotDays`、`toolLogDays`、`artifactDays` |
+| GET       | `/me/nodes`                     | `limit`/`offset` 分页，返回 `nodes`、`total`、`unassignedMemoryCount`               |
+| POST      | `/me/nodes/{id}/purge-local`    | `{ "confirmed": true }`；指定在线设备，返回 202 与清除任务                          |
+
+删除范围为 `conversations`、`runs`、`memories`、`knowledge`、`skills`、`automations`
+或 `all_account`。同一用户只能有一个待处理或运行中的数据任务。
+导出包含会话、Run 元数据、记忆、知识元数据、Skills、自动化和最小审计摘要，不包含认证
+凭据、知识正文或本机记忆正文；完成后 24 小时失效，发起删除也会使旧导出副本失效。
+
+账户注销前如存在活动任务、上传或未结算账本，返回 `DATA_WORK_IN_PROGRESS`。
+受理后禁用登录并暂停自动化；独立计费、安全与不可变审计记录按治理规则保留。
+`receiptToken` 仅在受理注销时交付，有效期 7 天；仅允许读取该任务，不能用于下载或重试。
+请求回执时不要携带已经失效的 Bearer，凭据不得放入 URL；错误或过期的回执返回 404。
+
+保留天数为 1–3650 的整数，`null` 清除用户配置，未提交字段保持原值；响应同时返回
+`defaultArtifactDays`、`lastSweptAt`、`lastError`。API 进程中的周期消费者执行清理；
+工具日志只清正文及相关副本，保留执行身份、幂等标识和计费记录。
+
+节点响应提供配对状态、版本、最后心跳、本机记忆条数及 `canPurge`。
+当前协议未提供字节量，`localMemoryBytes` 返回 `null`；未绑定节点的历史记忆另行计数。
+清除严格绑定记忆所属节点，收到成功删除回包后才移除云端索引；离线或失败保留索引和失败进度。
+
+## 工具执行的授权来源
+
+工具执行请求可携带 `connectionId`；创建、开始执行及审批恢复均重新检查关联连接的所有者、
+租户与当前状态，撤销后不能继续使用。连接中的 `scopes`、`metadata` 只表示声明，不能证明
+第三方实际授予了对应权限；没有可信验证来源的外部 scope 会被拒绝。
+
+内置 `files_read`、`image_ocr` 的 `files.read` 依据当前文件的用户/租户归属；
+`files_write`、`docx_write`、`xlsx_write`、`pptx_write` 的 `workspace.write` 只允许向
+本人托管工作区创建产物。注册的完整工具契约与处理函数必须匹配，名称或 schema 相同不能冒用
+内置权限。文件、连接或身份在审批等待期间失效时，恢复执行仍会拒绝。
+
+输出同时受 Registry 与每个工具声明的限额约束；普通工具通常为 32 KiB，OCR 保持已声明的
+48 KiB，三种 Office 文档为 2 MiB。二进制文档保存为 Artifact 后，后续模型只接收引用和摘要，
+不再接收完整 base64。
+
 ## 通用约定
 
 ### 分页规范

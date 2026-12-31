@@ -51,7 +51,7 @@ def test_fragment_contains_configured_items() -> None:
 
 
 def test_truncation_drops_greeting_first_then_tone_then_verbosity() -> None:
-    """超预算时按开场白 → 语气 → 偏好顺序丢弃（phase-7 §8.5.4）。"""
+    """超预算时按开场白 → 语气 → 偏好顺序丢弃。"""
 
     persona = _persona(
         greeting="早" * PERSONA_CHARACTER_BUDGET,

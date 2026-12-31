@@ -14,7 +14,8 @@ const auth = vi.hoisted(() => ({ setAuth: vi.fn() }))
 
 vi.mock('@yuanai/core/api', () => ({
   createQrLoginChallenge: qrApi.create,
-  exchangeQrLoginChallenge: qrApi.exchange,
+  exchangeQrLoginWithMfa: qrApi.exchange,
+  isMfaRequired: (response: { mfaRequired?: boolean }) => response.mfaRequired === true,
   getQrLoginStatus: qrApi.getStatus,
 }))
 
@@ -32,13 +33,14 @@ const challenge = {
   pollAfterMs: 1000,
 }
 
-function renderPanel(onBack = vi.fn(), onAuthenticated = vi.fn()): void {
+function renderPanel(onBack = vi.fn(), onAuthenticated = vi.fn(), onMfaRequired = vi.fn()): void {
   render(
     <NextIntlClientProvider locale="zh-CN" messages={zhCN}>
       <QrLoginPanel
         deviceName="Firefox on Ubuntu"
         onBack={onBack}
         onAuthenticated={onAuthenticated}
+        onMfaRequired={onMfaRequired}
       />
     </NextIntlClientProvider>
   )
@@ -163,5 +165,46 @@ describe('QrLoginPanel', () => {
     })
     expect(screen.getByText('二维码刷新过于频繁，请稍后再试')).toBeInTheDocument()
     expect(code).toHaveAttribute('src', challenge.qrDataUri)
+  })
+
+  it('扫码认证质询交给 MFA 消费者，不污染登录状态', async () => {
+    const pending = { mfaRequired: true, mfaToken: 'pending', enrollmentRequired: false }
+    qrApi.exchange.mockResolvedValueOnce(pending)
+    const onMfaRequired = vi.fn()
+    renderPanel(vi.fn(), vi.fn(), onMfaRequired)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(onMfaRequired).toHaveBeenCalledWith(pending)
+    expect(auth.setAuth).not.toHaveBeenCalled()
+  })
+
+  it('取消时忽略已经在途的扫码兑换结果', async () => {
+    let finish: (() => void) | undefined
+    qrApi.exchange.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({})
+        })
+    )
+    const onAuthenticated = vi.fn()
+    renderPanel(vi.fn(), onAuthenticated)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(qrApi.exchange).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: '使用账号密码登录' }))
+    await act(async () => {
+      finish?.()
+      await Promise.resolve()
+    })
+    expect(auth.setAuth).not.toHaveBeenCalled()
+    expect(onAuthenticated).not.toHaveBeenCalled()
   })
 })

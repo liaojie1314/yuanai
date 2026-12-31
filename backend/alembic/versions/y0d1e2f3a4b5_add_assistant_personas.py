@@ -21,7 +21,7 @@ def upgrade() -> None:
 
     `conversations.assistant_id` 用 `SET NULL`：助理被删时会话必须留下来，
     下一次聊天再退回用户的默认助理。
-    `memories.assistant_id` 放开为可空，`NULL` 即「用户级共享记忆」（phase-7 §8.5.3）；
+    `memories.assistant_id` 放开为可空，`NULL` 即「用户级共享记忆」；
     它的外键本就是 `CASCADE`，而 `NULL` 行不受级联影响，
     所以「删助理时私有记忆一并删除、用户级留存」无需额外代码。
     """

@@ -5,6 +5,7 @@ export {
   useDesktopOAuthExchange,
   useGoogleNativeLogin,
   useLogin,
+  useLoginWithMfa,
   useLogout,
   useRegister,
   useResetPassword,
@@ -108,3 +109,6 @@ export {
   useRunAutomationNow,
   useUpdateAutomation,
 } from './useAutomations'
+export * from './useGovernance.js'
+export * from './useAdminQueries'
+export * from './useDataRights'

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 class TestUpdateProfile:
@@ -49,6 +50,7 @@ class TestUpdateProfile:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         response = await client.patch(
@@ -137,6 +139,7 @@ class TestChangeEmail:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
         response = await client.patch(
@@ -167,7 +170,14 @@ class TestClearAllConversations:
     ) -> None:
         # 建 3 个会话
         for i in range(3):
-            db.add(Conversation(user_id=test_user.id, model="gpt-4o", title=f"待清空 {i}"))
+            db.add(
+                Conversation(
+                    user_id=test_user.id,
+                    tenant_id=test_user.tenant_id,
+                    model="agnes-2.5-flash",
+                    title=f"待清空 {i}",
+                )
+            )
         await db.commit()
 
         list_resp = await client.get("/api/v1/chat/conversations", headers=auth_headers)
@@ -198,10 +208,28 @@ class TestClearAllConversations:
             hashed_password=hash_password("Test1234!"),
         )
         db.add(other)
+        # 会话行要求租户非空：先给第二个用户绑租户再建行
+        from app.services.governance.tenant_service import ensure_personal_tenant
+
+        await ensure_personal_tenant(db, other)
         await db.commit()
 
-        db.add(Conversation(user_id=test_user.id, model="gpt-4o", title="mine"))
-        db.add(Conversation(user_id=other.id, model="gpt-4o", title="other"))
+        db.add(
+            Conversation(
+                user_id=test_user.id,
+                tenant_id=test_user.tenant_id,
+                model="agnes-2.5-flash",
+                title="mine",
+            )
+        )
+        db.add(
+            Conversation(
+                user_id=other.id,
+                tenant_id=other.tenant_id,
+                model="agnes-2.5-flash",
+                title="other",
+            )
+        )
         await db.commit()
 
         del_resp = await client.delete("/api/v1/chat/conversations", headers=auth_headers)

@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.file import File
 from app.services.file_extract_service import extract_preview, preview_context
-from app.services.storage_service import storage
+from app.services.storage_service import LocalStorageService, storage
 from app.services.tools.browser_worker import (
     BrowserWorkerError,
     browser_artifact_output,
@@ -77,6 +77,7 @@ FILE_READ_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     required_scopes={"files.read"},
     tags={"files"},
@@ -98,6 +99,7 @@ FILE_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
     required_scopes={"workspace.write"},
@@ -116,6 +118,7 @@ CODE_EXECUTE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local",
     timeout_seconds=15,
     max_output_bytes=16 * 1024,
     tags={"code", "sandbox"},
@@ -315,7 +318,11 @@ async def web_extract(arguments: dict[str, object], _context: ToolContext) -> To
     try:
         resolved_url, html = await fetch_public_html(url)
         return parse_html_document(html, base_url=resolved_url)
-    except (OSError, UrlPolicyError, ValueError) as error:
+    except UrlPolicyError as error:
+        if str(error) == "DOMAIN_DENIED":
+            raise ToolError(ToolErrorCode.DOMAIN_DENIED) from error
+        raise ToolError(ToolErrorCode.EXECUTION_FAILED, "WEB_URL_BLOCKED") from error
+    except (OSError, ValueError) as error:
         raise ToolError(ToolErrorCode.EXECUTION_FAILED, "WEB_URL_BLOCKED") from error
 
 
@@ -431,7 +438,7 @@ async def browser_screenshot(arguments: dict[str, object], context: ToolContext)
         raise ToolError(ToolErrorCode.EXECUTION_FAILED, error.code) from error
 
 
-PHASE6_BUILTINS = (
+CLOUD_TOOL_BUILTINS = (
     (WEB_SEARCH_SPEC, web_search),
     (WEB_EXTRACT_SPEC, web_extract),
     (FILE_READ_SPEC, files_read),

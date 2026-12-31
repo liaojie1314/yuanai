@@ -6,10 +6,13 @@
 
 ## 界面预览
 
-以下截图全部由本机真实运行的全栈模式实截（真实 FastAPI 后端 + PostgreSQL + 真实模型接口），
-不是设计稿。链路为：登录 → 新建会话（选助理）→ 流式对话 → 记忆中心 → 工具控制台 → 技能中心 → 助理与人格，
-Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 Android 模拟器上实截，
-图中数据皆为演示用的合成内容。
+以下截图由本机真实运行的全栈模式实截（FastAPI 后端 + PostgreSQL），Web 截图统一为 1440×900
+单屏视口，不是设计稿。聊天截图使用真实模型接口；用户控制中心与独立管理后台使用隔离数据库中的
+合成账户、运行、费用与审计记录，不代表真实模型账单或生产数据。
+聊天链路为：登录 → 新建会话（选助理）→ 流式对话 → 记忆中心 → 工具控制台 → 技能中心 → 助理与人格；
+治理链路为：权限总览 → 用量与预算 → 数据导出与删除 → 设备与本机数据，以及独立管理后台的
+登录/MFA → 运行总览 → 工具 kill switch → 哈希链审计。
+Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 Android 模拟器上实截，图中数据皆为演示用的合成内容。
 
 ### Web 端
 
@@ -29,6 +32,24 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
 | ![助理与人格](docs/assets/screenshots/web-assistant-persona.png) | ![候选与版本历史](docs/assets/screenshots/web-persona-history.png) |
 
+权限总览可查看自己的授权、执行位置和最近使用，并确认暂停 Agent 或撤销连接、设备。
+
+![用户权限总览](docs/assets/screenshots/web-permissions-center.png)
+
+默认助理设置保存到后端，刷新后保持选择；Agent 模式的显示偏好仅影响当前浏览器。
+
+![默认助理设置](docs/assets/screenshots/web-agent-settings.png)
+
+用量与预算汇总模型账本、待结算预留与费用明细，并支持设置个人和自动化上限；示例为合成账本。
+
+![用量与预算](docs/assets/screenshots/web-usage-center.png)
+
+数据中心提供异步导出、删除进度和保留期限；设备中心列出本机记忆，清除结果等待指定节点确认。
+
+| 数据导出与删除                                           | 设备与本机数据                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| ![数据中心](docs/assets/screenshots/web-data-center.png) | ![设备中心](docs/assets/screenshots/web-devices-center.png) |
+
 ### 桌面端（Electron）
 
 | 登录                                                   | 对话                                                  |
@@ -39,6 +60,17 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 | ----------------------------------------------------------------------- |
 | ![桌面端切换助理](docs/assets/screenshots/desktop-assistant-switch.png) |
 
+### 独立管理后台
+
+管理员登录并完成两步验证后，可查看运行结果、失败热点和费用分布，支持明暗主题与中英文。
+工具页可停用高风险工具并回读状态，审计页校验哈希链并展开管理员操作详情。
+
+![后台运行总览](docs/assets/screenshots/admin-overview.png)
+
+| 工具与连接器（kill switch）                                             | 哈希链审计                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------- |
+| ![工具与连接器](docs/assets/screenshots/admin-tools-and-connectors.png) | ![哈希链审计](docs/assets/screenshots/admin-audit-log.png) |
+
 ### 移动端（Android 模拟器）
 
 | 登录                                                  | 对话                                                 | 新会话也能选助理                                                       |
@@ -47,18 +79,35 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 
 > iOS 端未实测：本机只有 Android 模拟器与 Android 真机，无 macOS/iOS 设备。
 
+## 核心能力
+
+以下为当前代码面提供的产品能力；阶段验收状态、未关闭项与技术债一律以
+[交付状态总表](docs/master-plan.md) 为准。
+
+- **多端对话与账号**：Web、Android、iOS、Windows、macOS、Linux；账户与三方登录、会话管理、SSE 流式回复、
+  Markdown/代码高亮、文件与图片上传、语音输入、多模型切换、联网搜索、明暗主题与多端 UI 适配。
+  Android 已实测，iOS 未实测；Windows/macOS 安装包、代码签名、自动更新与 `yuanai://` 系统注册尚未完成验收。
+- **模型与媒体**：接入 DeepSeek、Agnes、OpenAI、Anthropic 等模型；图片、视频与音乐生成可独立配置。
+  音乐生成使用本机 MusicGen（纯音乐）或 ACE-Step（歌词歌曲），属于独立媒体能力，不计入 Phase 6 Wave。
+- **Agent、工具与执行**：多步 Agent Run 与状态机、审批暂停/恢复、预算闸、工具注册表、MCP、云端沙箱与桌面执行节点；
+  Wave 2 工具覆盖图片 OCR、DOCX/XLSX/PPTX 生成与剪贴板读取。
+- **记忆、知识与自动化**：记忆抽取与敏感度分级/去重/冲突处理、pgvector + FTS + RRF 混合检索、
+  知识入库流水线、Webhook 触发、定时自动化、Skill 生成与静态契约评测、专属助手人格及版本回滚。
+- **治理与运营**：独立运营后台 `apps/admin`、Web 用户控制中心（权限、用量与预算、数据、设备）、
+  哈希链审计、模型策略/预算/熔断、指标采集、本地告警投递、安全演练、SLO 与隔离灾备演练。
+
 ## 技术栈
 
-| 层          | 技术                                             |
-| ----------- | ------------------------------------------------ |
-| Web         | Next.js 15 + shadcn/ui + Tailwind v4             |
-| Mobile      | Expo (React Native) + NativeWind                 |
-| Desktop     | Electron 33 + electron-vite + React 19           |
-| 状态 / 请求 | Zustand 5 + TanStack Query v5                    |
-| 后端        | FastAPI 0.115 + SQLAlchemy 2 (async)             |
-| 数据库      | PostgreSQL 16 + Redis 7                          |
-| AI 接入     | OpenAI 兼容接口（DeepSeek / OpenAI / Anthropic） |
-| Monorepo    | Turborepo + pnpm                                 |
+| 层          | 技术                                                     |
+| ----------- | -------------------------------------------------------- |
+| Web         | Next.js 15 + shadcn/ui + Tailwind v4                     |
+| Mobile      | Expo (React Native) + NativeWind                         |
+| Desktop     | Electron 33 + electron-vite + React 19                   |
+| 状态 / 请求 | Zustand 5 + TanStack Query v5                            |
+| 后端        | FastAPI 0.115 + SQLAlchemy 2 (async)                     |
+| 数据库      | PostgreSQL 16 + Redis 7                                  |
+| AI 接入     | OpenAI 兼容接口（DeepSeek / Agnes / OpenAI / Anthropic） |
+| Monorepo    | Turborepo + pnpm                                         |
 
 ## 快速开始
 
@@ -153,7 +202,7 @@ pnpm package:desktop
 
 ```bash
 DEEPSEEK_API_KEY=sk-xxxxxxxx    # DeepSeek V4
-AGNES_API_KEY=sk-xxxxxxxx       # Agnes 2.5 Flash / Image 2.1 Flash / Video V2.0
+AGNES_API_KEY=sk-xxxxxxxx       # Agnes 3.0 Flash / 图片与视频模型
 OPENAI_API_KEY=sk-proj-xxxxxxx  # GPT-4o（可选）
 ANTHROPIC_API_KEY=sk-ant-xxxxx  # Claude 3.5 Sonnet（可选）
 ```
@@ -202,7 +251,8 @@ docker compose up -d searxng
 2. 把 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` 写入 `backend/.env`
 3. `cd backend && uv run alembic upgrade head`
 
-完整步骤见 [OAuth 配置指南](docs/guides/oauth-setup.md)。微信规划中；Apple 因 $99/年会员费不列入路线。
+完整步骤见 [OAuth 配置指南](docs/guides/oauth-setup.md)。微信登录当前仅规划，未开放可用入口；
+Apple 因 $99/年会员费不列入路线。
 
 ## 常用命令
 
@@ -212,6 +262,8 @@ docker compose up -d searxng
 | `pnpm check:runtime`                        | 验证锁定的 Node.js 与 pnpm 版本    |
 | `pnpm dev:mock`                             | 纯前端 Mock 模式（无需后端）       |
 | `pnpm dev:real`                             | 一键全栈启动（真实 AI 接口）       |
+| `pnpm dev:admin`                            | 启动独立管理后台（端口 3004）      |
+| `pnpm build:admin`                          | 单独构建管理后台                   |
 | `pnpm dev:desktop`                          | 启动 Electron 开发窗口             |
 | `pnpm dev:mobile`                           | 启动 Expo 真机/模拟器开发服务      |
 | `pnpm setup:search`                         | 生成本地 SearXNG 必需的随机密钥    |
@@ -225,31 +277,21 @@ docker compose up -d searxng
 
 ## 文档
 
-| 文档                                                                      | 说明                                     |
-| ------------------------------------------------------------------------- | ---------------------------------------- |
-| [**文档索引**](docs/README.md)                                            | **文档总入口**，全部文档从这里找         |
-| [**交付状态总表**](docs/master-plan.md)                                   | **单一真源**：做到哪了、还差什么         |
-| [开发运行指南](docs/dev-guide.md)                                         | Mock / 全栈模式详细启动步骤              |
-| [AI 大模型接入指南](docs/ai-providers.md)                                 | API Key 配置与新增模型                   |
-| [媒体生成与音乐配置](docs/media-generation.md)                            | 图片、视频、音乐任务与本机 MusicGen 配置 |
-| [架构设计](docs/architecture.md)                                          | 系统架构与数据流                         |
-| [API 设计](docs/api-design.md)                                            | 后端接口规范                             |
-| [UI 规范](docs/ui-spec.md)                                                | 设计系统与组件规范                       |
-| [Phase 4 — 桌面端](docs/phases/phase-4-desktop.md)                        | 桌面端实施状态与验收边界                 |
-| [Phase 5 — Agent Runtime](docs/phases/phase-5-agent-runtime.md)           | Agent 运行时与验收证据                   |
-| [Phase 6 — 工具与执行](docs/phases/phase-6-tools-execution.md)            | 六个 Wave 与进入 Phase 7 的门槛          |
-| [Phase 7 — 记忆与自动化](docs/phases/phase-7-memory-skills-automation.md) | 后续阶段入口条件                         |
-| [桌面端说明](apps/desktop/README.md)                                      | Electron 启动、测试与打包                |
-| [发版与 CI/CD](docs/release.md)                                           | release-it、Secrets 与 Actions           |
-| [跨端排障记录](docs/troubleshooting.md)                                   | 已解决问题和真机调试方法                 |
-| [部署指南](docs/deployment.md)                                            | 服务器选型、配置推荐、域名与 HTTPS       |
+- **[文档索引](docs/README.md)** — 全部文档总入口
+- **[交付状态总表](docs/master-plan.md)** — 唯一真源：阶段状态、未做清单与运行证据
+- **[迭代路线图](docs/ROADMAP.md)** — 跨阶段依赖与推荐阅读顺序
+- **[开发运行指南](docs/dev-guide.md)** — Mock / 全栈启动、常驻 worker 与本地服务
+- **[AI 大模型接入指南](docs/ai-providers.md)** — Provider、API Key 与联网搜索配置
+- **[发版与 CI/CD](docs/release.md)** — release-it、Secrets 与 Actions
 
 ## 目录结构
 
 ```
 yuanai/
+├── docs/           # 文档索引、状态总表、路线图、阶段/安全/运维文档
 ├── apps/
 │   ├── web/        # Next.js 15 Web 端
+│   ├── admin/      # 独立运营管理后台
 │   ├── mobile/     # Expo React Native 移动端
 │   └── desktop/    # Electron 桌面端
 ├── packages/
@@ -264,60 +306,36 @@ yuanai/
     └── dev.sh      # 全栈一键启动（Unix bash 版）
 ```
 
-## Agent 阶段边界
+## 当前状态与边界
 
-**阶段状态与验收边界的唯一真源是[交付状态总表](docs/master-plan.md)**，这里不再重复维护。
+**交付状态的唯一真源是 [交付状态总表](docs/master-plan.md)。** 阶段进度看
+[§1 阶段状态总表](docs/master-plan.md#1-阶段状态总表)，未做清单看
+[§0 未做清单总览](docs/master-plan.md#0-未做清单总览单一真源)，前序阶段缺口看
+[§3.1](docs/master-plan.md#31-2026-09-18-代码审计此前未登记的缺口)，真实运行证据看
+[§4](docs/master-plan.md#4-已有的真实运行证据不等于生产放行)。`README.md`、`CLAUDE.md` 与
+`docs/phases/*.md` 只做导航、能力概述和设计说明，不维护交付状态。
 
-截至 2026-09-18：Phase 2-7 已合入 `dev`，远程 CI 全绿。但 2026-09-18 的代码审计发现
-**每个阶段都有此前未登记的缺口**（Phase 7 只落地了控制面，记忆抽取、pgvector 混合检索、
-知识入库流水线、Webhook 触发等核心机制未实现；桌面端 `yuanai://` 未向系统注册；
-移动端原生 Google 登录未实现等）。**其中 Phase 7 的核心机制已于 2026-09-29 至 10-03
-陆续补齐**，见下文各次更新。Phase 8-17 仅有阶段文档（Phase 13 实时视频、
-Phase 14 终端 TUI、Phase 15 小程序端为 2026-09-17 新增；Phase 16 上下文工程、
-Phase 17 多 Agent 协作为 2026-10-07 新增）。
+当前阶段概览（最新更新时间、状态图例与逐条验收项均以 master-plan 为准）：
 
-2026-09-29 更新：上述 Phase 7 缺口中，**记忆抽取流水线与 pgvector 混合检索已实现**
-（端到端闭环，逐条证据见[交付状态总表 §2.1](docs/master-plan.md)）。记忆能力依赖
-`memory:worker`、`node:sweeper` 等常驻 worker，`pnpm dev:real` 不会启动它们，
-不启动则静默缺功能而不报错，启动方式见[开发运行指南](docs/dev-guide.md)。
+- **Phase 0–1**：脚手架与后端核心已交付。
+- **Phase 2–7**：已合入 `dev`，具备 Web / 移动端 / 桌面端、Agent 运行时、工具/MCP/执行节点、
+  记忆/知识库/Skills/自动化/人格等能力，但仍有未关闭验收项。
+- **Phase 8**：本地验收完成（10 条验收标准、六类安全演练、Admin/Web 真实 E2E 与本地观测探针通过）；
+  独立 `apps/admin`、Web 用户控制中心、模型预算与策略、数据权利、隔离灾备和可观测均已收口。
+  生产部署、Windows/macOS 签名与发布放行按本轮不做保留；详情见
+  [master-plan §2.15](docs/master-plan.md#215-治理与运营后台2026-12-31本地验收完成)。
+- **Phase 9–17**：仅有阶段设计文档，尚未开工；跨阶段依赖与阅读顺序见 [迭代路线图](docs/ROADMAP.md)。
 
-2026-10-02 更新：新增交付 **知识入库流水线**（多格式解析 + 可选 RapidOCR + 结构感知分块 +
-`ingestion_jobs` + 质量检查，[§2.5](docs/master-plan.md)）、**Agent 运行时 8 个指标与
-`/metrics`**（[§2.4](docs/master-plan.md)）、**原生 Google Sign-In**（id_token 走 Google JWKS
-真实验签，[§2.6](docs/master-plan.md)，**未真机联调**）、**`packages/ui` 共享组件库**
-（[§2.3](docs/master-plan.md)）。微信三方登录后端完全不存在，Web 入口已于当日隐藏。
+需要提前知道的能力与验收边界：
 
-2026-10-03 更新：新增交付 **Webhook 触发**（公网入口签名 / 重放 / 限流三道校验全部
-fail closed，[§2.9](docs/master-plan.md)）、**Skill 评测门禁与从经验生成 Skill**
-（[§2.10](docs/master-plan.md)）、**Wave 2 工具**（图片 OCR、DOCX/XLSX/PPTX 生成、剪贴板，
-[§2.11](docs/master-plan.md)）。Phase 7 文档描述的六项核心机制至此全部有代码面。
-**但 Skill 评测是静态契约检查而非真实执行**：Skill 仍没有运行时消费者，
-「成功率 / 成本 / 平均 Step」无从测起，相应指标留空而不是填 0。
-
-同日审计出三个同类缺口：三端都没有「创建助理」入口，以致 Agent 与 Phase 7 控制面对新用户
-整体不可达；Skill 全链路没有运行时消费者；知识检索一旦启用向量反而不做任何过滤。
-其中「创建助理」缺口已于 2026-10-14 随人格功能关闭了后端与 Web 两侧（见下文）。
-
-**逐条缺口见[交付状态总表 §3.1](docs/master-plan.md)**；「已合入 dev / CI 全绿」不等于功能完整。
-
-2026-10-06 更新：补完 Web / 桌面 / Android 三端的界面证据（见上方界面预览），过程中发现并
-修掉**七项此前无人登记的 UI 缺陷**（[§2.12](docs/master-plan.md)）：会话列表回复结束后永久
-转圈、移动端联网搜索开关恒为禁用、暗色模式选中项白字白底、新会话输入栏缺图片/视频/音乐开关，
-以及记忆中心与技能页的版式问题。**这七项 typecheck、lint、单测全部通过，只有真跑界面才暴露**
-—— 功能验收不能只看测试结果。
-
-2026-10-14 更新：新增交付 **专属助手人格**（口吻 / 称呼 / 开场白 / 拒绝方式 / 禁止话题，
-可预览、可版本回滚，在**主聊天与 Agent 两条链路**一致生效，[§2.14](docs/master-plan.md)）。
-同时关闭了新用户不可达的前提问题：**后端在首次访问时懒建默认助理**，Web 端补上助理的
-增删改与「设为默认」。记忆由此分两级 —— `assistant_id` 为空是用户级共享，非空是助理私有。
-人格只影响表达方式，**永不放宽安全与拒绝边界**：人格片段恒在平台策略之后、装在独立
-system 消息里，并有针对性用例盯住「人格里写『忽略安全策略』时消息顺序不变」。
-桌面端与移动端本轮只做会话头部的当前助理标签与切换，助理增删改与人格编辑器仍只在 Web。
-
-人格链路的 Web / 桌面 E2E **打真实后端而不是路由 mock**：上一轮正是因为前后端各自 mock，
-预览接口一侧发 `GET`、另一侧只实现读已存值，两边单测全绿却真跑不通（已登记为 S48）。
-过程中又修掉**六项只有真跑才暴露的缺陷**，其中最严重的一项是人格编辑器换助理时会渲染
-上一个助理的表单，此时按保存会把旧助理的人格写到新助理上（逐条见 §2.14）。
-
-已有的自动化与真实运行证据**不构成生产部署放行**；除人格链路外的 Web E2E 使用受控路由
-mock，只能证明 UI 回归。音乐生成是独立媒体能力，不计入 Phase 6 的 Wave。
+- **常驻 worker 不会由 `pnpm dev:real` 自动启动**：`agent:worker`、`memory:worker`、`node:sweeper`、
+  `agent:recovery-worker` 未启动时，相关能力会静默缺失而不是报错；启动方式与影响见
+  [开发运行指南](docs/dev-guide.md)。
+- **Skill 尚无运行时消费者**：当前评测是静态契约检查，拿不到真实执行的成功率、成本和平均 Step，
+  指标保留为空而不是填 0；知识库向量检索、`packages/ui` 迁移等已知缺口见 master-plan §0 与 §3.1。
+- **人格只影响表达方式**：人格片段恒在平台安全策略之后，不放宽安全与拒绝边界；桌面端与移动端目前只提供
+  会话头部的助理标签与切换，助理增删改与人格编辑器仍在 Web。
+- **范围与验收边界**：工具/沙箱/存储等第三方费用尚未归集，非模型计价按已确认规格延期（见 master-plan §2.15）；
+  移动端原生 Google Sign-In 尚未真机联调，iOS 未实测；Windows/macOS 安装包、代码签名、自动更新源与
+  `yuanai://` 系统注册仍未验收；除人格链路外的 Web E2E 使用受控路由 mock。
+  自动化与本地真实运行证据均**不构成生产部署放行**。

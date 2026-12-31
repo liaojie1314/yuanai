@@ -14,6 +14,38 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token
+from app.models.model_config import ModelConfig
+from app.services import ai_service, chat_service
+from app.services.governance import model_registry_service
+
+
+@pytest.fixture
+async def local_chat_models(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """合成模型保留真实能力校验，地区授权仍由治理服务从数据库读取。"""
+    monkeypatch.setattr(ai_service, "generate_conversation_title", AsyncMock(return_value=None))
+    models = list(ai_service.AVAILABLE_MODELS)
+    for source, key in (
+        ("agnes-2.5-flash", "chat-test-vision"),
+        ("deepseek-v4-flash", "chat-test-text"),
+        ("agnes-2.5-flash", "chat-test-title"),
+    ):
+        metadata = next(item for item in models if item["id"] == source)
+        models.append({**metadata, "id": key, "provider": "local-test"})
+        monkeypatch.setitem(
+            ai_service.PROVIDER_CONFIG,
+            key,
+            {
+                **ai_service.PROVIDER_CONFIG[source],
+                "provider": "local-test",
+                "base_url": "http://127.0.0.1:1",
+            },
+        )
+        db.add(ModelConfig(model_key=key, data_region="local"))
+    monkeypatch.setattr(ai_service, "AVAILABLE_MODELS", models)
+    monkeypatch.setattr(model_registry_service, "AVAILABLE_MODELS", models)
+    monkeypatch.setattr(ai_service, "CONVERSATION_TITLE_MODEL", "chat-test-title")
+    monkeypatch.setattr(chat_service, "CONVERSATION_TITLE_MODEL", "chat-test-title")
+    await db.commit()
 
 
 def _first_non_system(messages: list[dict[str, object]]) -> dict[str, object]:
@@ -31,7 +63,7 @@ class TestConversation:
     ) -> None:
         response = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "测试对话"},
+            json={"model": "agnes-2.5-flash", "title": "测试对话"},
             headers=auth_headers,
         )
         assert response.status_code == 201
@@ -39,7 +71,7 @@ class TestConversation:
         assert data["title"] == "测试对话"
         assert data["titleSource"] == "default"
         assert data["titleGeneratedAt"] is None
-        assert data["model"] == "gpt-4o"
+        assert data["model"] == "agnes-2.5-flash"
         assert data["isPinned"] is False
         assert "id" in data
 
@@ -48,7 +80,7 @@ class TestConversation:
     ) -> None:
         response = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         assert response.status_code == 201
@@ -68,7 +100,7 @@ class TestConversation:
     ) -> None:
         await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "列表测试"},
+            json={"model": "agnes-2.5-flash", "title": "列表测试"},
             headers=auth_headers,
         )
         response = await client.get("/api/v1/chat/conversations", headers=auth_headers)
@@ -81,7 +113,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "原标题"},
+            json={"model": "agnes-2.5-flash", "title": "原标题"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -102,7 +134,7 @@ class TestConversation:
         """模型选择必须保存到会话，供切换会话或另一端恢复。"""
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -124,7 +156,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -142,7 +174,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o", "title": "待删除"},
+            json={"model": "agnes-2.5-flash", "title": "待删除"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -172,7 +204,7 @@ class TestConversation:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -196,7 +228,7 @@ class TestMessages:
     ) -> None:
         create_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "agnes-2.5-flash"},
             headers=auth_headers,
         )
         conv_id = create_res.json()["id"]
@@ -211,14 +243,48 @@ class TestMessages:
         assert data["has_more"] is False
 
 
+@pytest.mark.usefixtures("local_chat_models")
 class TestStream:
+    @pytest.mark.parametrize("region", [None, "outside-policy"])
+    async def test_stream_still_enforces_synthetic_model_region(
+        self,
+        client: AsyncClient,
+        db: AsyncSession,
+        auth_headers: dict[str, str],
+        region: str | None,
+    ) -> None:
+        """撤掉合成模型的可信地区后，实际 HTTP 路径必须在模型调用前拒绝。"""
+        config = await db.get(ModelConfig, "chat-test-vision")
+        assert config is not None
+        config.data_region = region
+        await db.commit()
+        conversation = await client.post(
+            "/api/v1/chat/conversations",
+            json={"model": "chat-test-vision"},
+            headers=auth_headers,
+        )
+        assert conversation.status_code == 201
+        with patch("app.api.v1.chat.stream_chat") as model_call:
+            response = await client.post(
+                "/api/v1/chat/stream",
+                json={
+                    "conversation_id": conversation.json()["id"],
+                    "model": "chat-test-vision",
+                    "message": {"content": "本地地区边界", "file_ids": []},
+                },
+                headers=auth_headers,
+            )
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "MODEL_REGION_DENIED"
+        model_call.assert_not_called()
+
     async def test_first_message_emits_fallback_and_agnes_title(
         self, client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
         """首问应先同步更新标题，再在 Agnes 结果可用时通过 SSE 替换。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -244,7 +310,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "解释一下 async SQLAlchemy 的事务边界", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -266,7 +332,7 @@ class TestStream:
         """未配置 Agnes 或调用失败时，首问回退标题仍应保留且聊天成功。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -286,7 +352,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "  第一 个\n问题  ", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -309,7 +375,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -324,7 +390,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "你好", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -349,7 +415,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -363,7 +429,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "测试消息", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -389,7 +455,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -413,7 +479,7 @@ class TestStream:
                     "/api/v1/chat/stream",
                     json={
                         "conversation_id": conv_id,
-                        "model": "gpt-4o",
+                        "model": "chat-test-vision",
                         "message": {"content": content, "file_ids": file_ids},
                     },
                     headers=auth_headers,
@@ -437,7 +503,7 @@ class TestStream:
     ) -> None:
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "agnes-2.5-flash"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         upload = await client.post(
@@ -457,7 +523,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_res.json()["id"],
-                    "model": "agnes-2.5-flash",
+                    "model": "chat-test-vision",
                     "message": {"content": "看图", "file_ids": [upload.json()["id"]]},
                 },
                 headers=auth_headers,
@@ -479,10 +545,10 @@ class TestStream:
     async def test_stream_returns_user_safe_error_for_text_only_image_model(
         self, client: AsyncClient, auth_headers: dict[str, str]
     ) -> None:
-        """DeepSeek 视觉请求必须返回稳定 SSE 错误，而非 provider 的 image_url 解析错误。"""
+        """不支持视觉的模型必须返回稳定 SSE 错误，而非 provider 的 image_url 解析错误。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "deepseek-v4-flash"},
+            json={"model": "chat-test-text"},
             headers=auth_headers,
         )
         upload = await client.post(
@@ -497,7 +563,7 @@ class TestStream:
             "/api/v1/chat/stream",
             json={
                 "conversation_id": conv_res.json()["id"],
-                "model": "deepseek-v4-flash",
+                "model": "chat-test-text",
                 "message": {"content": "看图", "file_ids": [upload.json()["id"]]},
             },
             headers=auth_headers,
@@ -525,7 +591,7 @@ class TestStream:
 
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -539,7 +605,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "旧问题", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -559,7 +625,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "新问题", "file_ids": []},
                     "replace_message_id": user_message_id,
                 },
@@ -584,7 +650,7 @@ class TestStream:
         """相同文本不是版本；只有带来源 ID 的重新生成才可由客户端折叠。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -595,7 +661,7 @@ class TestStream:
         async def send_message(regenerate_from_message_id: str | None = None) -> None:
             payload: dict[str, object] = {
                 "conversation_id": conv_id,
-                "model": "gpt-4o",
+                "model": "chat-test-vision",
                 "message": {"content": "相同的问题", "file_ids": []},
             }
             if regenerate_from_message_id is not None:
@@ -631,7 +697,7 @@ class TestStream:
         避免前端 buildPairs 把 assistant 错挂到上一个 pair 上。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -646,7 +712,7 @@ class TestStream:
                     "/api/v1/chat/stream",
                     json={
                         "conversation_id": conv_id,
-                        "model": "gpt-4o",
+                        "model": "chat-test-vision",
                         "message": {"content": content, "file_ids": []},
                     },
                     headers=auth_headers,
@@ -674,7 +740,7 @@ class TestStream:
         「今天/昨天/本周」分组永远停在会话创建时间（web/mobile 同源 bug）。"""
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = conv_res.json()["id"]
@@ -690,7 +756,7 @@ class TestStream:
                 "/api/v1/chat/stream",
                 json={
                     "conversation_id": conv_id,
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "message": {"content": "更新分组测试", "file_ids": []},
                 },
                 headers=auth_headers,
@@ -721,7 +787,7 @@ class TestStream:
             "/api/v1/chat/stream",
             json={
                 "conversation_id": fake_id,
-                "model": "gpt-4o",
+                "model": "chat-test-vision",
                 "message": {"content": "你好", "file_ids": []},
             },
             headers=auth_headers,
@@ -750,7 +816,7 @@ class TestStream:
 
         conv_res = await client.post(
             "/api/v1/chat/conversations",
-            json={"model": "gpt-4o"},
+            json={"model": "chat-test-vision"},
             headers=auth_headers,
         )
         conv_id = uuid.UUID(conv_res.json()["id"])
@@ -770,7 +836,7 @@ class TestStream:
         with patch("app.api.v1.chat.stream_chat", side_effect=slow_stream):
             gen = _generate_sse(
                 [{"role": "user", "content": "数到一千"}],
-                "gpt-4o",
+                "chat-test-vision",
                 assistant_msg.id,
                 user_msg.id,
                 db,
@@ -795,6 +861,7 @@ class TestStream:
             assert len(row.content) > 0
 
 
+@pytest.mark.usefixtures("local_chat_models")
 class TestTemporaryChat:
     async def test_stream_temporary_returns_sse(
         self, client: AsyncClient, auth_headers: dict[str, str]
@@ -814,7 +881,7 @@ class TestTemporaryChat:
                 "POST",
                 "/api/v1/chat/stream/temporary",
                 json={
-                    "model": "gpt-4o",
+                    "model": "chat-test-vision",
                     "messages": [{"role": "user", "content": "你好"}],
                 },
                 headers=auth_headers,
@@ -840,7 +907,7 @@ class TestTemporaryChat:
     async def test_stream_temporary_requires_auth(self, client: AsyncClient) -> None:
         response = await client.post(
             "/api/v1/chat/stream/temporary",
-            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+            json={"model": "chat-test-vision", "messages": [{"role": "user", "content": "hi"}]},
         )
         assert response.status_code in (401, 403)
 
