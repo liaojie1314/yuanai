@@ -3,7 +3,7 @@
     "name": "元AI",
     "slug": "yuanai",
     "scheme": "yuanai",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -22,7 +22,7 @@
     "ios": {
       "bundleIdentifier": "com.yuanai.app",
       "supportsTablet": true,
-      "buildNumber": "2000",
+      "buildNumber": "3000",
       "infoPlist": {
         "NSCameraUsageDescription": "元AI 需要访问相机以拍照上传和扫描登录二维码",
         "NSPhotoLibraryUsageDescription": "元AI 需要访问相册以上传图片",
@@ -40,7 +40,7 @@
     },
     "android": {
       "package": "com.yuanai.app",
-      "versionCode": 2000,
+      "versionCode": 3000,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#3b82f6"
