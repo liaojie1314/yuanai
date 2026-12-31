@@ -67,7 +67,7 @@ test.describe('助理人格', () => {
     page,
     request,
   }, testInfo) => {
-    test.skip(testInfo.project.name !== 'chromium', '人格页按桌面视口验证，移动视口归 Task 12')
+    test.skip(testInfo.project.name !== 'chromium', '人格页按桌面视口验证，移动视口另行覆盖')
     test.setTimeout(120_000)
 
     const email = await registerFreshUser(request)
