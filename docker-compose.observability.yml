@@ -212,6 +212,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
       GF_SECURITY_DISABLE_GRAVATAR: 'true'
+    extra_hosts: ['host.docker.internal:host-gateway']
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ${OBS_RUNTIME_DIR}/dashboards:/var/lib/grafana/dashboards:ro

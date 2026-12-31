@@ -33,6 +33,11 @@ if TYPE_CHECKING:
 MODEL = "observability-local-model"
 CANARY = "private-observability-canary"
 API = "http://127.0.0.1:8108"
+ALERT_PORT = 19100
+ALERT_PATH = "/yuanai-alerts"
+ALERT_NAME = "YuanAIProbeAlert"
+ALERT_RECEIVER = "yuanai-local-webhook"
+ALERT_URL = f"http://host.docker.internal:{ALERT_PORT}{ALERT_PATH}"
 
 
 def configure(environment: dict[str, str]) -> None:
@@ -181,6 +186,40 @@ async def wait_for[Result](check: Callable[[], Awaitable[Result]], timeout: floa
     raise TimeoutError("观测探针未在时限内满足状态断言")
 
 
+async def start_alert_sink(received: list[dict[str, object]]) -> asyncio.Server:
+    """在本机端口接收 Grafana webhook，验证告警接收器真实投递而非只检查规则加载。"""
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            request_line = await reader.readline()
+            headers: dict[str, str] = {}
+            while True:
+                line = await reader.readline()
+                if line in (b"\r\n", b"\n", b""):
+                    break
+                key, separator, value = line.decode("latin-1").partition(":")
+                if separator:
+                    headers[key.strip().lower()] = value.strip()
+            length = int(headers.get("content-length", "0"))
+            body = await reader.readexactly(length) if length else b""
+            if request_line.startswith(f"POST {ALERT_PATH} ".encode()):
+                payload = json.loads(body.decode("utf-8"))
+                if isinstance(payload, dict):
+                    received.append(payload)
+                response = b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            else:
+                response = (
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            writer.write(response)
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    return await asyncio.start_server(handle, "0.0.0.0", ALERT_PORT)
+
+
 def error_events(values: dict[str, str]) -> dict[str, object]:
     """从本轮观测容器回读异常行，只返回数量与脱敏断言。"""
     require_owned_service(values, "glitchtip")
@@ -211,8 +250,9 @@ async def main() -> None:
     sentry_dsn = json.loads((CONFIG.parent / "glitchtip.json").read_text())["dsn"]
     require_owned_service(values, "telemetry-postgres")
     require_owned_service(values, "telemetry-redis")
-    with socket.socket() as port_check:
-        port_check.bind(("0.0.0.0", 8108))
+    for port in (8108, ALERT_PORT):
+        with socket.socket() as port_check:
+            port_check.bind(("0.0.0.0", port))
     probe_id = secrets.token_hex(6)
     database = f"yuanai_probe_{probe_id}"
     folder = CONFIG.parent / f"probe-{probe_id}"
@@ -242,8 +282,11 @@ async def main() -> None:
     logs = []
     database_created = False
     redis_owned = False
+    alert_server: asyncio.Server | None = None
+    alert_messages: list[dict[str, object]] = []
     probe_redis = Redis.from_url(environment["REDIS_URL"], decode_responses=True)
     try:
+        alert_server = await start_alert_sink(alert_messages)
         redis_owned = bool(
             await probe_redis.eval(
                 "if redis.call('DBSIZE') ~= 0 then return 0 end "
@@ -496,12 +539,95 @@ async def main() -> None:
                     auth=("admin", values["OBS_ADMIN_PASSWORD"]),
                 )
                 assert response.status_code == 200
+            grafana_auth = ("admin", values["OBS_ADMIN_PASSWORD"])
             alerts = await client.get(
                 "http://127.0.0.1:3002/api/v1/provisioning/alert-rules",
-                auth=("admin", values["OBS_ADMIN_PASSWORD"]),
+                auth=grafana_auth,
             )
             assert alerts.status_code == 200 and len(alerts.json()) == 5
-            report["grafana"] = {"dashboards": 5, "alert_rules": 5, "runbooks_provisioned": True}
+            contact_points = await client.get(
+                "http://127.0.0.1:3002/api/v1/provisioning/contact-points",
+                auth=grafana_auth,
+            )
+            assert contact_points.status_code == 200
+            contact_point = next(
+                (item for item in contact_points.json() if item.get("name") == ALERT_RECEIVER),
+                None,
+            )
+            assert contact_point is not None
+            assert contact_point.get("type") == "webhook"
+            settings = contact_point.get("settings")
+            assert isinstance(settings, dict)
+            assert settings.get("url") == ALERT_URL and settings.get("httpMethod") == "POST"
+            policy = await client.get(
+                "http://127.0.0.1:3002/api/v1/provisioning/policies",
+                auth=grafana_auth,
+            )
+            assert policy.status_code == 200 and policy.json().get("receiver") == ALERT_RECEIVER
+            tested = await client.post(
+                "http://127.0.0.1:3002/api/alertmanager/grafana/config/api/v1/receivers/test",
+                auth=grafana_auth,
+                json={
+                    "receivers": [
+                        {
+                            "name": ALERT_RECEIVER,
+                            "grafana_managed_receiver_configs": [
+                                {
+                                    "name": ALERT_RECEIVER,
+                                    "type": "webhook",
+                                    "settings": {"url": ALERT_URL, "httpMethod": "POST"},
+                                    "secureSettings": {},
+                                }
+                            ],
+                        }
+                    ],
+                    "alert": {
+                        "labels": {
+                            "alertname": ALERT_NAME,
+                            "severity": "warning",
+                            "service": "yuanai",
+                        },
+                        "annotations": {"summary": "observability probe synthetic alert"},
+                    },
+                },
+            )
+            assert tested.status_code == 200, f"告警接收器测试返回 {tested.status_code}"
+            tested_body = tested.json()
+            receiver_statuses = [
+                receiver_config.get("status")
+                for receiver in tested_body.get("receivers", [])
+                for receiver_config in receiver.get("grafana_managed_receiver_configs", [])
+            ]
+            assert receiver_statuses == ["ok"], f"告警接收器测试状态：{receiver_statuses}"
+
+            async def alert_delivered() -> dict[str, object] | None:
+                for message in alert_messages:
+                    alerts_value = message.get("alerts")
+                    if not isinstance(alerts_value, list):
+                        continue
+                    for alert in alerts_value:
+                        if not isinstance(alert, dict):
+                            continue
+                        labels = alert.get("labels")
+                        if isinstance(labels, dict) and labels.get("alertname") == ALERT_NAME:
+                            return message
+                return None
+
+            notification = await wait_for(alert_delivered, timeout=30)
+            assert notification.get("status") == "firing"
+            report["grafana"] = {
+                "dashboards": 5,
+                "alert_rules": 5,
+                "runbooks_provisioned": True,
+                "alert_notification": {
+                    "contact_point": ALERT_RECEIVER,
+                    "alertname": ALERT_NAME,
+                    "policy_receiver_matches": True,
+                    "receiver_test_status": 200,
+                    "delivered": True,
+                    "boundary": "local webhook receiver test; not production paging",
+                },
+            }
             events_before = error_events(values)["count"]
             assert (await client.get(f"{API}/__observability_error")).status_code == 500
             await asyncio.sleep(5)
@@ -516,6 +642,9 @@ async def main() -> None:
         report["failure_type"] = type(error).__name__
         raise
     finally:
+        if alert_server is not None:
+            alert_server.close()
+            await alert_server.wait_closed()
         for process in processes:
             if process.poll() is None:
                 process.terminate()
