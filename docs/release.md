@@ -101,7 +101,7 @@ Android 不再在 GitHub Actions 或 EAS 云端构建。使用本机 `pnpm packa
 | --------------- | ------------------- | -------------------------------------------- |
 | Web             | GitHub Ubuntu       | `yuanai-web-v0.1.0.tar.gz`                   |
 | Desktop Windows | GitHub Windows 2022 | NSIS setup、portable、`latest.yml`、blockmap |
-| Desktop macOS   | GitHub macOS 14     | DMG、ZIP、`latest-mac.yml`、blockmap         |
+| Desktop macOS   | GitHub macOS 15     | DMG、ZIP、`latest-mac.yml`、blockmap         |
 | Desktop Linux   | GitHub Ubuntu 22.04 | AppImage、deb、rpm、`latest-linux.yml`       |
 | Mobile Android  | 本机 Gradle + `gh`  | `YuanAI-v0.1.0-android.apk`                  |
 

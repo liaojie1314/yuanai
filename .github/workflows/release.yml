@@ -136,7 +136,7 @@ jobs:
           - target: win
             os: windows-2022
           - target: mac
-            os: macos-14
+            os: macos-15
     steps:
       - name: Checkout release source
         uses: actions/checkout@v5
