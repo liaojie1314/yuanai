@@ -94,10 +94,14 @@ async def test_agent_paused_flag_absent_keeps_env_semantics(
 
 
 async def test_user_agent_paused_column_blocks_run_creation(
-    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """users.agent_paused 为 True 的用户被个人暂停闸拒绝。"""
+    """users.agent_paused 为 True 的持久化用户被个人暂停闸拒绝。"""
 
     monkeypatch.setattr(settings, "agent_enabled", True)
-    assert await _agent_enabled_for(db, _build_user(agent_paused=True)) is False
-    assert await _agent_enabled_for(db, _build_user(agent_paused=False)) is True
+    test_user.agent_paused = True
+    await db.commit()
+    assert await _agent_enabled_for(db, test_user) is False
+    test_user.agent_paused = False
+    await db.commit()
+    assert await _agent_enabled_for(db, test_user) is True

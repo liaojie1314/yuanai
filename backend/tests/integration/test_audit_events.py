@@ -253,7 +253,8 @@ class _StubRegistry:
         )
 
     def get_spec(self, name: str) -> "ToolSpec":  # noqa: F821
-        return self.spec
+        # 治理边界要求 registry 返回的描述与请求工具同名；桩只替换风险等级。
+        return self.spec.model_copy(update={"name": name})
 
     def validate_arguments(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
         return arguments

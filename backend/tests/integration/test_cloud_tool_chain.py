@@ -26,6 +26,9 @@ from app.services.ai_service import (
 )
 from app.services.tools.search import SearchSource
 from app.tools.builtin import build_phase6_registry
+from app.tools.contracts import ToolSpec
+from app.tools.registry import ToolRegistry
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 @dataclass
@@ -110,15 +113,27 @@ async def test_agent_completes_search_extract_analyze_report_chain(
     monkeypatch.setattr("app.tools.builtin.phase6.search_web", fake_search_web)
     monkeypatch.setattr("app.tools.builtin.phase6.fetch_public_html", fake_fetch_public_html)
 
+    # 搜索与网页提取在生产中必须显式声明数据地区；本用例只验证合成链路，
+    # 用本地合成描述替代真实外部目标，不改变生产工具的地区声明。
+    original_get_spec = ToolRegistry.get_spec
+
+    def local_web_spec(registry: ToolRegistry, name: str) -> ToolSpec:
+        spec = original_get_spec(registry, name)
+        if name in {"web_search", "web_extract"}:
+            return spec.model_copy(update={"data_region": "local"})
+        return spec
+
+    monkeypatch.setattr(ToolRegistry, "get_spec", local_web_spec)
+
     assistant = Assistant(
         user_id=test_user.id,
         tenant_id=test_user.tenant_id,
         name="Cloud chain",
-        default_model="agnes-2.5-flash",
+        default_model="runtime-test-model",
         is_default=True,
     )
     conversation = Conversation(
-        user_id=test_user.id, tenant_id=test_user.tenant_id, model="agnes-2.5-flash"
+        user_id=test_user.id, tenant_id=test_user.tenant_id, model="runtime-test-model"
     )
     db.add_all([assistant, conversation])
     await db.flush()
@@ -128,7 +143,7 @@ async def test_agent_completes_search_extract_analyze_report_chain(
         assistant_id=assistant.id,
         conversation_id=conversation.id,
         goal="搜索资料并生成报告",
-        model="agnes-2.5-flash",
+        model="runtime-test-model",
         max_steps=12,
     )
     db.add(run)

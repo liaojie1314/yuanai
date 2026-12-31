@@ -25,7 +25,7 @@ from app.tools.builtin.desktop import (
     read_granted_file,
     write_workspace_file,
 )
-from app.tools.contracts import SideEffect, ToolContext, ToolError, ToolRisk
+from app.tools.contracts import SideEffect, ToolContext, ToolError, ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry, validate_arguments_against_schema
 
 
@@ -210,10 +210,19 @@ def test_write_workspace_file_accepts_safe_relative_paths(relative_path: str) ->
 
 
 async def test_desktop_file_tools_require_registered_node_capability(
-    db: AsyncSession, test_user
+    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """桌面文件执行必须绑定已登记节点，且节点能力必须声明该工具。"""
 
+    original_get_spec = ToolRegistry.get_spec
+
+    def local_browser_spec(registry: ToolRegistry, name: str) -> ToolSpec:
+        spec = original_get_spec(registry, name)
+        if name == "browser_open_url":
+            return spec.model_copy(update={"data_region": "local"})
+        return spec
+
+    monkeypatch.setattr(ToolRegistry, "get_spec", local_browser_spec)
     service = ToolRuntimeService()
     with pytest.raises(ToolRuntimeError, match="EXECUTION_NODE_REQUIRED"):
         await service.create_execution(
