@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { NextIntlClientProvider } from 'next-intl'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import zhCN from '@/i18n/locales/zh-CN.json'
 import en from '@/i18n/locales/en.json'
 import SettingsModal from '@/components/settings/SettingsModal'
@@ -94,10 +95,13 @@ Object.defineProperty(window, 'localStorage', { value: localStorageMock })
 // ── Helpers ──────────────────────────────────────────
 function renderWithI18n(ui: React.ReactElement, locale: 'zh-CN' | 'en' = 'zh-CN') {
   const messages = locale === 'en' ? en : zhCN
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <NextIntlClientProvider locale={locale} messages={messages}>
-      {ui}
-    </NextIntlClientProvider>
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        {ui}
+      </NextIntlClientProvider>
+    </QueryClientProvider>
   )
 }
 

@@ -93,7 +93,7 @@ function tokenizeQuery(query: string): string[] {
 /**
  * 本地记忆存储：safeStorage 加密保存记忆正文，检索为同步的关键词打分。
  *
- * 节点上不做向量检索——向量臂由云端承担，把模型塞进 Electron 不在本批次范围内。
+ * 节点上不做向量检索——向量臂由云端承担，Electron 进程不加载模型。
  */
 export class LocalMemoryStore {
   private readonly filePath: string

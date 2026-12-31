@@ -1,0 +1,10 @@
+# 默认将告警路由到本地 webhook；probe 会在 19100 端口临时接收并校验投递。
+apiVersion: 1
+policies:
+  - orgId: 1
+    receiver: yuanai-local-webhook
+    group_by:
+      - alertname
+    group_wait: 1s
+    group_interval: 1m
+    repeat_interval: 4h

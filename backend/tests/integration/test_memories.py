@@ -14,16 +14,18 @@ from app.models.memory import Memory, MemoryRelation, MemoryStorageLocation, Mem
 from app.models.tool_runtime import ExecutionNode, ExecutionNodeStatus
 from app.models.user import User
 from app.schemas.memory import MEMORY_SEARCH_MAX_QUERY_CHARS
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.tools.builtin.desktop import MEMORY_SEARCH_SPEC
 
 
-async def _assistant(db, user_id: uuid.UUID) -> Assistant:
-    """创建一个默认助理，记忆必须挂在它下面。"""
+async def _assistant(db, user) -> Assistant:
+    """创建一个默认助理，记忆必须挂在它下面；租户取自用户行。"""
 
     assistant = Assistant(
-        user_id=user_id,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
         name="测试助理1",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -42,6 +44,7 @@ async def _other_user(db) -> tuple[User, dict[str, str]]:
         hashed_password="x",
     )
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     return user, {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
 
@@ -54,8 +57,9 @@ async def test_memory_lifecycle_is_authenticated_and_tenant_scoped(
 
     assistant = Assistant(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="默认助理",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     other = User(
@@ -65,6 +69,8 @@ async def test_memory_lifecycle_is_authenticated_and_tenant_scoped(
         hashed_password="x",
     )
     db.add_all([assistant, other])
+    # 第二个用户要走认证 API，必须先绑定租户
+    await ensure_personal_tenant(db, other)
     await db.commit()
     await db.refresh(assistant)
 
@@ -143,7 +149,7 @@ async def test_memory_search_requires_authentication(client):
 async def test_memory_list_pages_through_a_stable_cursor(client, db, test_user, auth_headers):
     """游标分页必须覆盖全部记忆且不重不漏。"""
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     for index in range(5):
         created = await client.post(
             "/api/v1/memories",
@@ -189,7 +195,7 @@ async def test_memory_export_returns_every_memory_of_the_caller_only(
 ):
     """导出只包含调用者自己的记忆。"""
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     _, other_headers = await _other_user(db)
     created = await client.post(
         "/api/v1/memories",
@@ -211,12 +217,13 @@ async def test_memory_export_returns_every_memory_of_the_caller_only(
     assert theirs["items"] == []
 
 
-async def _local_memory(db, *, user_id: uuid.UUID, fresh_node: bool) -> None:
+async def _local_memory(db, *, user, fresh_node: bool) -> None:
     """插入一条本地记忆及其承载节点，节点心跳按参数决定是否新鲜。"""
 
-    assistant = await _assistant(db, user_id)
+    assistant = await _assistant(db, user)
     node = ExecutionNode(
-        user_id=user_id,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
         name="测试节点1",
         platform="linux",
         app_version="0.0.1",
@@ -229,7 +236,8 @@ async def _local_memory(db, *, user_id: uuid.UUID, fresh_node: bool) -> None:
     await db.flush()
     db.add(
         Memory(
-            user_id=user_id,
+            user_id=user.id,
+            tenant_id=user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.preference,
             content=None,
@@ -248,7 +256,7 @@ async def test_memory_page_reports_local_content_unreachable_without_a_fresh_nod
 ):
     """节点离线时，带本地记忆的页面必须如实报告正文读不到。"""
 
-    await _local_memory(db, user_id=test_user.id, fresh_node=False)
+    await _local_memory(db, user=test_user, fresh_node=False)
     page = (await client.get("/api/v1/memories", headers=auth_headers)).json()
     assert len(page["items"]) == 1
     assert page["localUnavailable"] is True
@@ -260,7 +268,7 @@ async def test_memory_page_stays_available_while_the_node_is_fresh(
 ):
     """节点在线时不得因为云端 content 为空就报告不可用。"""
 
-    await _local_memory(db, user_id=test_user.id, fresh_node=True)
+    await _local_memory(db, user=test_user, fresh_node=True)
     page = (await client.get("/api/v1/memories", headers=auth_headers)).json()
     assert page["items"][0]["content"] is None
     assert page["localUnavailable"] is False
@@ -276,7 +284,7 @@ async def test_over_long_search_query_is_rejected_as_invalid_input(
     把参数问题伪装成节点故障，让人去排查一台好机器。
     """
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     at_limit = "查" * MEMORY_SEARCH_MAX_QUERY_CHARS
     accepted = await client.get(
         "/api/v1/memories/search",
@@ -316,10 +324,11 @@ def test_cloud_declares_the_same_query_ceiling_as_the_node() -> None:
 async def test_export_says_why_local_bodies_are_missing(client, db, test_user, auth_headers):
     """导出必须说明本机正文为何为空，否则用户拿到的是一份没有解释的空壳。"""
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     db.add(
         Memory(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.semantic,
             content=None,
@@ -336,6 +345,7 @@ async def test_export_says_why_local_bodies_are_missing(client, db, test_user, a
 
     node = ExecutionNode(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         name="导出测试节点1",
         platform="linux",
         app_version="0.1.0",
@@ -355,10 +365,11 @@ async def test_export_says_why_local_bodies_are_missing(client, db, test_user, a
 async def test_cloud_only_export_never_claims_local_trouble(client, db, test_user, auth_headers):
     """只有云端记忆时不得挂上本地不可用标记，也不得为此去查节点。"""
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     db.add(
         Memory(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             assistant_id=assistant.id,
             memory_type=MemoryType.semantic,
             content="记忆内容A",
@@ -382,7 +393,7 @@ async def test_local_memory_may_not_carry_cloud_visible_text(client, db, test_us
     structured_data 即可完全绕开「正文不出本机」的承诺。
     """
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     await db.commit()
     base = {
         "assistantId": str(assistant.id),

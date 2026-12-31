@@ -87,6 +87,7 @@ READ_GRANTED_FILE_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "files"},
@@ -132,6 +133,7 @@ LIST_GRANTED_DIRECTORY_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "files"},
@@ -177,6 +179,7 @@ WRITE_WORKSPACE_FILE_SPEC = ToolSpec(
     side_effect=SideEffect.local_write,
     idempotent=False,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "files", "write"},
@@ -210,7 +213,7 @@ READ_CLIPBOARD_SPEC = ToolSpec(
             "truncated": {"type": "boolean"},
         },
     },
-    # 剪贴板是用户本机的私密缓冲区，phase-6 §9.4 要求「仅在用户主动触发且每次确认」。
+    # 剪贴板是用户本机的私密缓冲区，必须仅在用户主动触发且每次确认。
     # PolicyEngine 对 read 与 local_write 会自动放行，只有更高等级才会每次都走审批卡，
     # 因此这里取 external_side_effect —— 它在风险表里的默认策略正是「每次确认」。
     # 真实副作用为 none：读取不改变任何状态。
@@ -219,6 +222,7 @@ READ_CLIPBOARD_SPEC = ToolSpec(
     # 剪贴板内容随时变化，同样的参数两次调用结果不同，不能被当作可重放的幂等作业。
     idempotent=False,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "clipboard"},
@@ -264,6 +268,7 @@ MEMORY_SEARCH_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "memory"},
@@ -298,6 +303,7 @@ MEMORY_WRITE_SPEC = ToolSpec(
     risk_level=ToolRisk.local_write,
     side_effect=SideEffect.local_write,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "memory", "write"},
@@ -324,6 +330,7 @@ MEMORY_DELETE_SPEC = ToolSpec(
     risk_level=ToolRisk.destructive,
     side_effect=SideEffect.destructive,
     execution_location="desktop",
+    data_region="local",
     execution_locations={"desktop"},
     timeout_seconds=30,
     tags={"desktop", "memory", "write"},

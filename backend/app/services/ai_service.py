@@ -42,6 +42,7 @@ from app.services.tools.search import (
 # 届时已无 running event loop，get_running_loop() 抛异常被 except 静默忽略。
 # ---------------------------------------------------------------------------
 _AI_CLIENTS: dict[str, AsyncOpenAI] = {}
+CONVERSATION_TITLE_MODEL = "agnes-2.5-flash"
 ASSEMBLYAI_API_BASE_URL = "https://api.assemblyai.com"
 ASSEMBLYAI_SPEECH_MODEL = "universal-3-5-pro"
 AGNES_VIDEO_API_BASE_URL = "https://apihub.agnes-ai.com/v1"
@@ -327,6 +328,8 @@ class UsageDelta:
     input_tokens: int
     output_tokens: int
     total_tokens: int
+    cached_input_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1433,7 +1436,7 @@ async def generate_conversation_title(question: str) -> str | None:
     if not settings.agnes_api_key or not question.strip():
         return None
 
-    config = PROVIDER_CONFIG["agnes-2.5-flash"]
+    config = PROVIDER_CONFIG[CONVERSATION_TITLE_MODEL]
     client = _get_client(config["provider"], config["base_url"])
     messages = cast(
         list[ChatCompletionMessageParam],
@@ -1443,7 +1446,7 @@ async def generate_conversation_title(question: str) -> str | None:
         async with asyncio.timeout(TITLE_GENERATION_TIMEOUT_SECONDS):
             for token_budget in TITLE_GENERATION_TOKEN_BUDGETS:
                 completion = await client.chat.completions.create(
-                    model="agnes-2.5-flash",
+                    model=CONVERSATION_TITLE_MODEL,
                     messages=messages,
                     temperature=0,
                     max_tokens=token_budget,
@@ -1653,8 +1656,19 @@ async def _create_chat_stream(
     extra_body: dict[str, object] | None,
     tools: list[ChatCompletionToolParam] | None = None,
     stream_options: ChatCompletionStreamOptionsParam | None = None,
+    max_output_tokens: int | None = None,
 ) -> AsyncStream[ChatCompletionChunk]:
     """在保持 provider 思考参数的同时创建 OpenAI-compatible SSE 流。"""
+    if max_output_tokens is not None:
+        return await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            stream=True,
+            extra_body=extra_body,
+            tools=tools or [],
+            stream_options=stream_options,
+            max_tokens=max_output_tokens,
+        )
     if tools is None and extra_body is None:
         return await client.chat.completions.create(model=model, messages=messages, stream=True)
     if tools is None:
@@ -1703,15 +1717,41 @@ def _normalize_usage(value: object) -> UsageDelta | None:
     input_tokens = _provider_non_negative_int(_provider_value(value, "prompt_tokens"))
     output_tokens = _provider_non_negative_int(_provider_value(value, "completion_tokens"))
     total_tokens = _provider_non_negative_int(_provider_value(value, "total_tokens"))
-    if input_tokens is None and output_tokens is None and total_tokens is None:
+    if input_tokens is None or output_tokens is None:
         return None
-    input_count = input_tokens or 0
-    output_count = output_tokens or 0
-    total_count = total_tokens if total_tokens is not None else input_count + output_count
+    if _provider_value(value, "total_tokens") is not None and total_tokens is None:
+        return None
+    if total_tokens is not None and total_tokens != input_tokens + output_tokens:
+        return None
+    # 缺少明细保留为未知；需要不同单价的结算不得猜成零。
+    input_details = _provider_value(value, "prompt_tokens_details")
+    output_details = _provider_value(value, "completion_tokens_details")
+    cached = _provider_value(input_details, "cached_tokens")
+    reasoning = _provider_value(output_details, "reasoning_tokens")
+    for detail, ceiling in ((cached, input_tokens), (reasoning, output_tokens)):
+        if detail is not None and (
+            not isinstance(detail, int)
+            or isinstance(detail, bool)
+            or detail < 0
+            or detail > ceiling
+        ):
+            return None
+    for details in (input_details, output_details):
+        for key in (
+            "audio_tokens",
+            "image_tokens",
+            "accepted_prediction_tokens",
+            "rejected_prediction_tokens",
+        ):
+            value = _provider_value(details, key)
+            if value is not None and value != 0:
+                return None
     return UsageDelta(
-        input_tokens=input_count,
-        output_tokens=output_count,
-        total_tokens=total_count,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=input_tokens + output_tokens,
+        cached_input_tokens=_provider_non_negative_int(cached),
+        reasoning_tokens=_provider_non_negative_int(reasoning),
     )
 
 
@@ -1725,7 +1765,10 @@ async def _normalize_agent_stream(
 
     async for chunk in stream:
         choices_value = _provider_value(chunk, "choices")
-        usage_event = _normalize_usage(_provider_value(chunk, "usage"))
+        raw_usage = _provider_value(chunk, "usage")
+        usage_event = _normalize_usage(raw_usage)
+        if raw_usage is not None and usage_event is None:
+            raise _MalformedModelEventError()
         if not isinstance(choices_value, (list, tuple)):
             raise _MalformedModelEventError()
         if not choices_value:
@@ -1811,6 +1854,7 @@ async def stream_agent(
     tools: list[ToolDefinition],
     *,
     enable_thinking: bool = False,
+    max_output_tokens: int | None = None,
 ) -> AsyncGenerator[ModelEvent, None]:
     """发送 Agent 模型流，并把 provider 事件归一化为稳定领域事件。
 
@@ -1827,11 +1871,13 @@ async def stream_agent(
         raise ModelVisionUnsupportedError()
 
     client = _get_client(config["provider"], config["base_url"])
+    if max_output_tokens is not None:
+        client = client.with_options(max_retries=0)
     provider_messages = cast(list[ChatCompletionMessageParam], messages)
     provider_tools = cast(list[ChatCompletionToolParam], tools)
     extra_body = _chat_extra_body(config["provider"], enable_thinking)
 
-    for attempt in range(MODEL_STREAM_MAX_RETRIES + 1):
+    for attempt in range((0 if max_output_tokens is not None else MODEL_STREAM_MAX_RETRIES) + 1):
         emitted_event = False
         try:
             async with asyncio.timeout(MODEL_STREAM_TIMEOUT_SECONDS):
@@ -1841,6 +1887,7 @@ async def stream_agent(
                     messages=provider_messages,
                     extra_body=extra_body,
                     tools=provider_tools,
+                    max_output_tokens=max_output_tokens,
                     stream_options=cast(
                         ChatCompletionStreamOptionsParam,
                         {"include_usage": True},
@@ -1858,12 +1905,20 @@ async def stream_agent(
             )
             return
         except TimeoutError:
-            if not emitted_event and attempt < MODEL_STREAM_MAX_RETRIES:
+            if (
+                max_output_tokens is None
+                and not emitted_event
+                and attempt < MODEL_STREAM_MAX_RETRIES
+            ):
                 continue
             yield ModelFailed(code="MODEL_TIMEOUT", message="模型调用超时")
             return
         except (OpenAIError, httpx.HTTPError, RuntimeError, TypeError, ValueError):
-            if not emitted_event and attempt < MODEL_STREAM_MAX_RETRIES:
+            if (
+                max_output_tokens is None
+                and not emitted_event
+                and attempt < MODEL_STREAM_MAX_RETRIES
+            ):
                 continue
             yield ModelFailed(
                 code="MODEL_PROVIDER_ERROR",

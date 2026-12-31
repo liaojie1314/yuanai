@@ -12,13 +12,14 @@ import pytest
 from app.models.assistant import Assistant
 
 
-async def _assistant(db, user_id: uuid.UUID) -> Assistant:
-    """创建一个默认助理，记忆必须挂在它下面。"""
+async def _assistant(db, user) -> Assistant:
+    """创建一个默认助理，记忆必须挂在它下面；租户取自用户行。"""
 
     assistant = Assistant(
-        user_id=user_id,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
         name="测试助理1",
-        default_model="test-model",
+        default_model="agnes-2.5-flash",
         is_default=True,
     )
     db.add(assistant)
@@ -37,7 +38,7 @@ async def test_memory_list_keeps_every_row_while_a_search_runs_between_pages(
     updated_at，被顶上去的记忆就插到游标之前，游标已越过的行被挤到其后，第二页直接空掉。
     """
 
-    assistant = await _assistant(db, test_user.id)
+    assistant = await _assistant(db, test_user)
     for index in range(4):
         created = await client.post(
             "/api/v1/memories",

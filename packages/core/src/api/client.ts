@@ -35,10 +35,33 @@ const AUTH_EXEMPT_PATHS = [
   '/auth/refresh',
   '/auth/send-verify-code',
   '/auth/reset-password',
+  '/auth/mfa/challenge',
+  '/auth/google/native',
+  '/auth/desktop/exchange',
+  '/auth/qr-login/exchange',
 ]
 
 interface RetriableConfig extends InternalAxiosRequestConfig {
   _retried?: boolean
+  _mfaEnrollment?: boolean
+}
+
+/** 验证码拒绝是用户可恢复的表单错误，不应触发普通会话刷新。 */
+function isMfaVerificationFailure(url: string | undefined, data: unknown): boolean {
+  if (
+    !url?.includes('/auth/mfa') ||
+    typeof data !== 'object' ||
+    data === null ||
+    !('detail' in data)
+  )
+    return false
+  const detail = data.detail
+  if (typeof detail !== 'object' || detail === null || !('code' in detail)) return false
+  return (
+    detail.code === 'MFA_REPLAY' ||
+    detail.code === 'MFA_CODE_INVALID' ||
+    detail.code === 'MFA_REQUIRED'
+  )
 }
 
 function isAuthExempt(url: string | undefined): boolean {
@@ -76,7 +99,7 @@ export function setApiBaseUrl(value: string): void {
 
 apiClient.interceptors.request.use((config) => {
   const token = tokenGetter?.()
-  if (token) {
+  if (token && !config.headers.has('Authorization')) {
     config.headers['Authorization'] = `Bearer ${token}`
   }
   return config
@@ -90,7 +113,12 @@ apiClient.interceptors.response.use(
     }
 
     const config = error.config as RetriableConfig | undefined
-    if (!config || isAuthExempt(config.url)) {
+    if (
+      !config ||
+      isAuthExempt(config.url) ||
+      config._mfaEnrollment ||
+      isMfaVerificationFailure(config.url, error.response.data)
+    ) {
       return Promise.reject(error)
     }
 

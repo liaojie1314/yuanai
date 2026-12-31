@@ -39,6 +39,10 @@ pnpm release:minor
 pnpm release:major
 ```
 
+release-it 21 起 CLI 只接受位置参数形式的增量（如 `release-it minor`），
+`--minor` / `--patch` / `--major` 旧别名已移除；上述脚本已改为位置参数。
+CI 等非交互环境需追加 `--ci`，如 `pnpm release --ci minor`。
+
 当前流程约束：feature 分支先完成测试并合并到本地 `dev`；本地打包验证通过后暂停，
 等待维护者明确允许，再合并 `dev` 到 `master`、执行 release-it 和 push。没有确认时不要
 创建 tag，也不要手工运行 GitHub Release workflow。

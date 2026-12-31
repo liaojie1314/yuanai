@@ -24,10 +24,12 @@ from app.models.automation import (
     AutomationTrigger,
     AutomationTriggerType,
 )
+from app.models.user import User
 from app.schemas.automation import AutomationCreateRequest, AutomationUpdateRequest
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.event_service import EventStore
 from app.services.agent.queue import AgentQueue
+from app.services.governance import audit_service, budget_service, model_registry_service
 from app.services.push_service import send_to_user
 
 
@@ -178,7 +180,7 @@ def _automation_query() -> Select[tuple[Automation]]:
 
 
 async def create_automation(
-    *, user_id: uuid.UUID, request: AutomationCreateRequest, db: AsyncSession
+    *, user_id: uuid.UUID, tenant_id: uuid.UUID, request: AutomationCreateRequest, db: AsyncSession
 ) -> Automation:
     """创建自动化定义并计算首个触发时间。"""
 
@@ -208,6 +210,7 @@ async def create_automation(
         next_run_at = next_cron_occurrence(trigger_request.cron_expression, now, timezone.key)
     automation = Automation(
         user_id=user_id,
+        tenant_id=tenant_id,
         assistant_id=assistant.id,
         name=request.name,
         goal=request.goal,
@@ -257,8 +260,18 @@ async def update_automation(
 ) -> Automation:
     """更新自动化定义并支持暂停或恢复。"""
 
-    automation = await get_automation(automation_id, user_id=user_id, db=db)
     changes = request.model_dump(exclude_unset=True)
+    budget_fields = changes.keys() & {
+        "budget_per_run_cny",
+        "budget_daily_cny",
+        "budget_monthly_cny",
+    }
+    if budget_fields:
+        await budget_service.lock_user_budget(db, user_id)
+    automation = await get_automation(automation_id, user_id=user_id, db=db)
+    user = await db.get(User, user_id)
+    if user is None or automation.tenant_id != user.tenant_id:
+        raise AutomationNotFoundError()
     requested_status = changes.get("status")
     if (
         requested_status is AutomationStatus.active
@@ -267,6 +280,16 @@ async def update_automation(
         raise AutomationStateError("AUTOMATION_COMPLETED")
     for field, value in changes.items():
         setattr(automation, field, value)
+    if budget_fields:
+        await audit_service.record(
+            db,
+            action="automation.budget.update",
+            actor=user,
+            resource_type="automation",
+            resource_id=str(automation.id),
+            outcome="success",
+            detail={"fields": sorted(budget_fields)},
+        )
     await db.commit()
     return await get_automation(automation_id, user_id=user_id, db=db)
 
@@ -312,7 +335,8 @@ async def claim_due_automations(
         if scheduled_for is None:
             continue
         automation = trigger.automation
-        if not is_agent_enabled_for(automation.user_id):
+        user = await db.get(User, automation.user_id)
+        if user is None or not await is_agent_enabled_for(db, user):
             continue
         key = occurrence_key(automation.id, scheduled_for)
         existing = await db.scalar(
@@ -326,15 +350,21 @@ async def claim_due_automations(
             continue
         agent_run = AgentRun(
             user_id=automation.user_id,
+            tenant_id=automation.tenant_id,
             assistant_id=automation.assistant_id,
             goal=automation.goal,
             model=automation.model or automation.assistant.default_model,
             max_steps=automation.max_steps,
             idempotency_key=key,
         )
+        try:
+            await model_registry_service.prepare_run(db, agent_run, user)
+        except model_registry_service.ModelGovernanceError:
+            continue
         automation_run = AutomationRun(
             automation_id=automation.id,
             user_id=automation.user_id,
+            tenant_id=automation.tenant_id,
             agent_run=agent_run,
             occurrence_key=key,
             scheduled_for=scheduled_for,
@@ -407,20 +437,27 @@ async def run_automation_now(
     automation = await get_automation(automation_id, user_id=user_id, db=db)
     if automation.status is AutomationStatus.completed:
         raise AutomationStateError("AUTOMATION_COMPLETED")
-    if not is_agent_enabled_for(user_id):
+    user = await db.get(User, user_id)
+    if user is None or not await is_agent_enabled_for(db, user):
         raise AgentUnavailableError("AGENT_UNAVAILABLE")
     now = datetime.now(UTC)
     agent_run = AgentRun(
         user_id=user_id,
+        tenant_id=automation.tenant_id,
         assistant_id=automation.assistant_id,
         goal=automation.goal,
         model=automation.model or automation.assistant.default_model,
         max_steps=automation.max_steps,
         idempotency_key=f"automation:{automation.id}:manual:{uuid.uuid4()}",
     )
+    try:
+        await model_registry_service.prepare_run(db, agent_run, user)
+    except model_registry_service.ModelGovernanceError as error:
+        raise AutomationStateError(error.code) from error
     automation_run = AutomationRun(
         automation_id=automation.id,
         user_id=user_id,
+        tenant_id=automation.tenant_id,
         agent_run=agent_run,
         occurrence_key=f"manual:{uuid.uuid4()}",
         scheduled_for=now,
@@ -462,7 +499,11 @@ async def sync_automation_runs(*, now: datetime, db: AsyncSession) -> int:
         agent_run = await db.scalar(select(AgentRun).where(AgentRun.id == item.agent_run_id))
         if agent_run is None:
             continue
-        target = AutomationRunStatus(agent_run.status.value)
+        target = (
+            AutomationRunStatus.waiting_input
+            if agent_run.status is AgentRunStatus.waiting_budget
+            else AutomationRunStatus(agent_run.status.value)
+        )
         if item.status is not target:
             item.status = target
             changed += 1
@@ -483,6 +524,23 @@ async def sync_automation_runs(*, now: datetime, db: AsyncSession) -> int:
                 item.wait_reason = "approval"
                 if reset_notification:
                     item.wait_notified_at = None
+        elif agent_run.status is AgentRunStatus.waiting_budget or (
+            agent_run.status is AgentRunStatus.waiting_input
+            and agent_run.error_message
+            in {
+                "AGENT_PAUSED",
+                "MODEL_DISABLED",
+                "MODEL_CIRCUIT_OPEN",
+                "MODEL_GRAY_EXCLUDED",
+                "MODEL_REGION_DENIED",
+            }
+        ):
+            reason = "budget" if agent_run.status is AgentRunStatus.waiting_budget else "governance"
+            if item.wait_reason != reason or item.wait_deadline is not None:
+                item.wait_reason = reason
+                item.wait_deadline = None
+                item.wait_notified_at = None
+                changed += 1
         elif agent_run.status is AgentRunStatus.waiting_input:
             if item.wait_reason != "input" or item.wait_deadline is None:
                 item.wait_deadline = now.astimezone(UTC) + WAITING_INPUT_TIMEOUT

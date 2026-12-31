@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Response
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.models.automation import Automation, AutomationRun, AutomationStatus
 from app.schemas.automation import (
     AutomationCreateRequest,
@@ -31,11 +31,15 @@ router = APIRouter(prefix="/automations", tags=["automations"])
 
 
 @router.post("", response_model=AutomationResponse, status_code=201)
-async def create(request: AutomationCreateRequest, current_user: CurrentUser, db: DB) -> Automation:
+async def create(
+    request: AutomationCreateRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
+) -> Automation:
     """创建当前用户的自动化。"""
 
     try:
-        return await create_automation(user_id=current_user.id, request=request, db=db)
+        return await create_automation(
+            user_id=current_user.id, tenant_id=ctx[0], request=request, db=db
+        )
     except AutomationNotFoundError as error:
         raise HTTPException(status_code=404, detail="ASSISTANT_NOT_FOUND") from error
     except AutomationValidationError as error:

@@ -27,14 +27,17 @@ from app.models.approval import ApprovalRequest, ApprovalRiskLevel, ApprovalStat
 from app.models.assistant import Assistant
 from app.models.user import User
 from app.schemas.agent import AgentRunCreateRequest
+from app.services.governance.tenant_service import ensure_personal_tenant
 from tests.conftest import TEST_DATABASE_URL
+from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
 
 
 async def _assistant(db: AsyncSession, user: User) -> Assistant:
     assistant = Assistant(
         user_id=user.id,
+        tenant_id=user.tenant_id,
         name="API 测试助理",
-        default_model="test-model",
+        default_model="runtime-test-model",
     )
     db.add(assistant)
     await db.commit()
@@ -70,7 +73,9 @@ async def test_run_enqueue_timeout_is_bounded_to_500ms(
     class SlowQueue:
         """模拟 Redis 入队阻塞，但保留 API 的超时包装。"""
 
-        async def enqueue(self, _user_id: uuid.UUID, _run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, _run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             await asyncio.sleep(1)
 
     monkeypatch.setattr(agent_api, "AgentQueue", SlowQueue)
@@ -93,7 +98,9 @@ async def test_run_is_committed_before_enqueue(
     observed: list[uuid.UUID] = []
 
     class ObservingQueue:
-        async def enqueue(self, _user_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             persisted = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
             assert persisted is not None
             observed.append(run_id)
@@ -119,7 +126,9 @@ async def test_concurrent_idempotent_run_creation_returns_one_run(
     assistant = await _assistant(db, test_user)
 
     class NoopQueue:
-        async def enqueue(self, _user_id: uuid.UUID, _run_id: uuid.UUID) -> None:
+        async def enqueue(
+            self, _user_id: uuid.UUID, _run_id: uuid.UUID, *, trace_context: str | None = None
+        ) -> None:
             return
 
     monkeypatch.setattr(agent_api, "AgentQueue", NoopQueue)
@@ -140,6 +149,7 @@ async def test_concurrent_idempotent_run_creation_returns_one_run(
                     ),
                     test_user,
                     session,
+                    (test_user.tenant_id, test_user.id, test_user.role),
                 )
 
         first, second = await asyncio.gather(
@@ -170,9 +180,10 @@ async def test_cancel_run_persists_terminal_event_and_is_idempotent(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="取消测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -206,9 +217,10 @@ async def test_cancel_run_concurrent_requests_append_one_event(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="并发取消测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -282,9 +294,10 @@ async def test_run_and_events_are_tenant_isolated(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="隔离测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -304,6 +317,7 @@ async def test_run_and_events_are_tenant_isolated(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
     response = await client.get(f"/api/v1/agent/runs/{run.id}", headers=other_headers)
@@ -320,9 +334,10 @@ async def test_event_stream_replays_after_last_event_id(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="重放测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.queued,
     )
     db.add(run)
@@ -357,9 +372,10 @@ async def test_event_stream_waits_for_events_created_after_connection(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="持续事件测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.running,
     )
     db.add(run)
@@ -424,9 +440,10 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="审批恢复测试",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.waiting_approval,
     )
     db.add(run)
@@ -443,6 +460,7 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
         run_id=run.id,
         step_id=step.id,
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         tool_name="external_write",
         execution_location="cloud",
         risk_level=ApprovalRiskLevel.high,
@@ -481,12 +499,13 @@ async def test_approval_decision_requeues_run_and_denial_terminates(
 
 
 @pytest.mark.asyncio
-async def test_admin_summary_requires_allowlisted_user(
+async def test_admin_summary_denies_user_without_permission(
     client: AsyncClient, auth_headers: dict[str, str]
 ) -> None:
-    """普通登录用户不能访问运营摘要。"""
+    """普通登录用户（user 角色）没有 admin.runs:read，不能访问运营摘要。"""
     response = await client.get("/api/v1/admin/agent-runs", headers=auth_headers)
     assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "GOV_PERMISSION_DENIED"
 
 
 @pytest.mark.asyncio
@@ -494,23 +513,22 @@ async def test_admin_detail_redacts_user_identity_and_goal(
     client: AsyncClient,
     db: AsyncSession,
     test_user: User,
-    auth_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    admin_auth_headers: dict[str, str],
 ) -> None:
     """运营详情只返回哈希用户标识，不返回目标或原始用户 UUID。"""
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="包含不应暴露的用户目标",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.queued,
     )
     db.add(run)
     await db.commit()
-    monkeypatch.setattr(settings, "agent_admin_user_ids", str(test_user.id))
 
-    response = await client.get(f"/api/v1/admin/agent-runs/{run.id}", headers=auth_headers)
+    response = await client.get(f"/api/v1/admin/agent-runs/{run.id}", headers=admin_auth_headers)
 
     assert response.status_code == 200
     payload = response.json()
@@ -534,9 +552,10 @@ async def test_event_append_does_not_block_behind_open_run_transaction(
     assistant = await _assistant(db, test_user)
     run = AgentRun(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         assistant_id=assistant.id,
         goal="事件追加不应等待 Run 行锁",
-        model="test-model",
+        model="runtime-test-model",
         status=AgentRunStatus.queued,
     )
     db.add(run)

@@ -130,9 +130,13 @@ async def put_persona(
 ) -> AssistantPersona:
     """保存人格；每次保存生成一个新版本。"""
 
-    await _owned_assistant(assistant_id, current_user.id, db)
+    assistant = await _owned_assistant(assistant_id, current_user.id, db)
     persona = await save_persona(
-        assistant_id=assistant_id, changes=req.model_dump(exclude_unset=True), db=db
+        assistant_id=assistant_id,
+        # 租户直接取助理行，保证人格与助理同租户
+        tenant_id=assistant.tenant_id,
+        changes=req.model_dump(exclude_unset=True),
+        db=db,
     )
     await db.commit()
     await db.refresh(persona)
@@ -156,9 +160,15 @@ async def post_persona_rollback(
 ) -> AssistantPersona:
     """回滚到指定版本：取它的内容生成一个新版本。"""
 
-    await _owned_assistant(assistant_id, current_user.id, db)
+    assistant = await _owned_assistant(assistant_id, current_user.id, db)
     try:
-        persona = await rollback_persona(assistant_id=assistant_id, version=version, db=db)
+        persona = await rollback_persona(
+            assistant_id=assistant_id,
+            # 人格与助理同租户，回滚不改写归属
+            tenant_id=assistant.tenant_id,
+            version=version,
+            db=db,
+        )
     except PersonaVersionNotFoundError as error:
         raise HTTPException(status_code=404, detail="PERSONA_VERSION_NOT_FOUND") from error
     await db.commit()

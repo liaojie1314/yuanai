@@ -108,6 +108,8 @@ class Settings(BaseSettings):
 
     # SecretStore 主密钥；只用于数据库 Secret 的 AES-GCM 加解密，不回退到 JWT 密钥。
     secret_store_encryption_key: str = ""
+    # 轮换窗口内只用于读取旧密文，重加密完成后移除。
+    secret_store_previous_encryption_key: str = ""
 
     # stdio MCP 只允许部署显式列出的可执行文件，空值表示关闭此 transport。
     mcp_stdio_command_allowlist: str = ""
@@ -213,6 +215,29 @@ class Settings(BaseSettings):
     webhook_rate_limit_per_minute: int = 60
     # 第三方 payload 是不可信输入，进入 Run 目标前必须截断并显式围栏。
     webhook_payload_context_max_chars: int = 2_000
+
+    # ── 治理与多租户─────────────────────────────────
+    # 平台管理员引导白名单：逗号分隔的用户 ID（容忍空格）；登录时据此授予
+    # platform_admin 角色，取代散落的 is_admin 判断。
+    platform_admin_user_ids: str = ""
+    # 成本唯一真源是 CNY（model_prices 版本化落库）；USD 指标按该汇率折算展示。
+    fx_cny_per_usd: float = 7.2
+    # Agent 单次 Run 的默认预算兜底：policy / user_budgets / automation 均未配置时生效。
+    agent_default_max_tokens: int = 200_000
+    agent_default_max_cost_cny: float = 10.0
+    agent_default_max_duration_seconds: int = 900
+    # 同一 Run 恢复重投的最大次数，超过后置 failed 并推入 DLQ，禁止自动重放。
+    agent_max_reenqueue: int = 3
+    # 写接口限流（每用户每分钟）：聊天流发送 / Agent Run 创建
+    chat_send_limit_per_minute: int = 30
+    agent_run_create_limit_per_minute: int = 10
+
+    # ── 可观测性────────────────────────────────
+    # OTel Collector 的 OTLP/HTTP 接收地址（如 http://127.0.0.1:4318）；
+    # 为空时追踪完全 no-op，不创建任何 provider 或后台导出线程。
+    otel_exporter_otlp_endpoint: str = ""
+    # Sentry/GlitchTip DSN；为空时不初始化 sentry_sdk。
+    sentry_dsn: str = ""
 
 
 settings = Settings()  # type: ignore[call-arg]

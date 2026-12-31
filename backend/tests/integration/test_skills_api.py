@@ -9,6 +9,7 @@ from app.core.security import create_access_token, hash_password
 from app.models.agent_run import AgentRun, AgentRunStatus, AgentStep, AgentStepKind, AgentStepStatus
 from app.models.assistant import Assistant
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 
 def _manifest(version: str, *, tool: str = "calculate@^1", risk: str = "read") -> str:
@@ -144,6 +145,7 @@ async def test_skill_api_rejects_invalid_tool_and_hides_other_tenant(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     other_headers = {"Authorization": f"Bearer {create_access_token(str(other.id))}"}
     assert (await client.get("/api/v1/skills", headers=other_headers)).json() == []
@@ -228,7 +230,12 @@ async def test_skill_suggestions_require_three_similar_successful_runs(
 ) -> None:
     """相似任务成功三次才提出候选，且候选可直接提交为草稿。"""
 
-    assistant = Assistant(user_id=test_user.id, name="Research", default_model="deepseek-chat")
+    assistant = Assistant(
+        user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
+        name="Research",
+        default_model="deepseek-chat",
+    )
     db.add(assistant)
     await db.flush()
     for index in range(2):
@@ -266,6 +273,7 @@ async def _succeeded_run(
 
     run = AgentRun(
         user_id=assistant.user_id,
+        tenant_id=assistant.tenant_id,
         assistant_id=assistant.id,
         goal=goal,
         status=AgentRunStatus.succeeded,

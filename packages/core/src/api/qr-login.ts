@@ -2,6 +2,7 @@ import type { AxiosRequestConfig } from 'axios'
 
 import type {
   AuthResponse,
+  AuthResult,
   CreateQrLoginChallengeInput,
   ExchangeQrLoginChallengeInput,
   ParsedQrLoginPayload,
@@ -12,6 +13,7 @@ import type {
 } from '@yuanai/types'
 
 import { apiClient } from './client.js'
+import { requireAuthResponse } from './auth.js'
 
 const CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43,128}$/
 
@@ -105,7 +107,18 @@ export async function denyQrLoginChallenge(
 export async function exchangeQrLoginChallenge(
   input: ExchangeQrLoginChallengeInput
 ): Promise<AuthResponse> {
-  const response = await apiClient.post<AuthResponse>('/auth/qr-login/exchange', input)
+  return requireAuthResponse(await exchangeQrLoginWithMfa(input))
+}
+
+/**
+ * Web 目标端兑换扫码认证，保留 MFA 质询供界面完成。
+ * @param input 目标端独占的挑战、轮询凭据和短时授权码
+ * @returns 正式会话或用途受限的 MFA 质询
+ */
+export async function exchangeQrLoginWithMfa(
+  input: ExchangeQrLoginChallengeInput
+): Promise<AuthResult> {
+  const response = await apiClient.post<AuthResult>('/auth/qr-login/exchange', input)
   return response.data
 }
 

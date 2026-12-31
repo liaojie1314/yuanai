@@ -32,7 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.redis import redis_client
 from app.models.user import User
-from app.schemas.auth import AuthResponse
+from app.schemas.auth import AuthResponse, AuthResult, MfaRequiredResponse
+from app.services.governance.tenant_service import ensure_personal_tenant
 
 # ── GitHub 常量 ──────────────────────────────────────
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
@@ -387,7 +388,7 @@ async def verify_google_id_token(raw_token: str) -> dict[str, Any]:
     return claims
 
 
-async def complete_google_native_login(raw_id_token: str, db: AsyncSession) -> AuthResponse:
+async def complete_google_native_login(raw_id_token: str, db: AsyncSession) -> AuthResult:
     """原生 Google Sign-In：校验 id_token → 关联/建号 → 签发本站 JWT。
 
     与 `complete_google_callback` 共用账号关联与 JWT 签发，只是身份来源不同：
@@ -400,7 +401,7 @@ async def complete_google_native_login(raw_id_token: str, db: AsyncSession) -> A
     # 复用 auth_service 的 refresh token 写 Redis 逻辑，避免两处代码分叉
     from app.services.auth_service import build_auth_response
 
-    return await build_auth_response(user)
+    return await build_auth_response(user, db)
 
 
 async def _link_or_create_user(provider: str, profile: dict[str, str], db: AsyncSession) -> User:
@@ -440,6 +441,7 @@ async def _link_or_create_user(provider: str, profile: dict[str, str], db: Async
     )
     setattr(user, id_attr, provider_id)
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
     return user
@@ -467,7 +469,7 @@ async def _pick_available_username(base: str, email: str, db: AsyncSession) -> s
 
 async def complete_github_callback(
     code: str, state: str, db: AsyncSession
-) -> tuple[AuthResponse, str]:
+) -> tuple[AuthResult, str]:
     """GitHub 完整回调：校验 state → 换 token → 拉资料 → 关联/建号 → 签 JWT。
 
     返回 ``(AuthResponse, platform)``，platform 为 web/mobile/desktop。
@@ -484,13 +486,13 @@ async def complete_github_callback(
     # 复用 auth_service 的 refresh token 写 Redis 逻辑，避免两处代码分叉
     from app.services.auth_service import build_auth_response
 
-    resp = await build_auth_response(user)
+    resp = await build_auth_response(user, db)
     return resp, platform
 
 
 async def complete_google_callback(
     code: str, state: str, db: AsyncSession
-) -> tuple[AuthResponse, str]:
+) -> tuple[AuthResult, str]:
     """Google 完整回调：校验 state → 换 token → 拉资料 → 关联/建号 → 签 JWT。
 
     返回 ``(AuthResponse, platform)``，platform 为 web/mobile/desktop。
@@ -506,7 +508,7 @@ async def complete_google_callback(
 
     from app.services.auth_service import build_auth_response
 
-    resp = await build_auth_response(user)
+    resp = await build_auth_response(user, db)
     return resp, platform
 
 
@@ -518,13 +520,21 @@ async def create_desktop_auth_code(resp: AuthResponse) -> str:
     return code
 
 
-async def exchange_desktop_auth_code(code: str) -> AuthResponse | None:
+async def exchange_desktop_auth_code(code: str, db: AsyncSession) -> AuthResponse | None:
     """原子消费桌面授权码，重复兑换或过期时返回 None。"""
     payload = await redis_client.getdel(_desktop_code_key(code))
     if payload is None:
         return None
     raw = payload.decode() if isinstance(payload, (bytes, bytearray)) else str(payload)
-    return AuthResponse.model_validate_json(raw)
+    response = AuthResponse.model_validate_json(raw)
+    from app.core.security import decode_token
+    from app.services.auth_service import AuthError, validate_session
+
+    user = await db.get(User, response.user.id)
+    if user is None:
+        raise AuthError("AUTH_TOKEN_INVALID", "登录状态已失效，请重新登录")
+    validate_session(user, decode_token(response.access_token))
+    return response
 
 
 async def build_desktop_redirect(resp: AuthResponse) -> str:
@@ -533,18 +543,28 @@ async def build_desktop_redirect(resp: AuthResponse) -> str:
     return f"yuanai://oauth/callback?{urlencode({'code': code})}"
 
 
-async def build_platform_redirect(resp: AuthResponse, platform: str) -> str:
+async def build_platform_redirect(resp: AuthResult, platform: str) -> str:
     """按 OAuth 发起平台构造安全回跳地址。"""
-    if platform == "desktop":
+    if isinstance(resp, MfaRequiredResponse) and platform != "web":
+        return build_frontend_error_redirect(
+            "MFA_REQUIRED", "请在 Web 登录并完成两步验证", mobile=True
+        )
+    if platform == "desktop" and isinstance(resp, AuthResponse):
         return await build_desktop_redirect(resp)
     return build_frontend_redirect(resp, mobile=platform == "mobile")
 
 
-def build_frontend_redirect(resp: AuthResponse, *, mobile: bool = False) -> str:
+def build_frontend_redirect(resp: AuthResult, *, mobile: bool = False) -> str:
     """把 AuthResponse 拼到前端 callback 页面 URL 上，供 302 使用。
 
     mobile=True 时回 ``yuanai://oauth/callback?...``，供 App deep link 消费。
     """
+    if isinstance(resp, MfaRequiredResponse):
+        params = {
+            "mfa_token": resp.mfa_token,
+            "enrollment_required": "1" if resp.enrollment_required else "0",
+        }
+        return f"{settings.web_app_url.rstrip('/')}/oauth/callback?{urlencode(params)}"
     params = {
         "access_token": resp.access_token,
         "refresh_token": resp.refresh_token,

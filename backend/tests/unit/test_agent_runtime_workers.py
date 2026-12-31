@@ -19,6 +19,17 @@ from app.workers.recovery_worker import RecoveryWorker
 from tests.unit.test_agent_metrics import metric_value
 
 
+async def _no_waiting_budget():
+    """单元测试占位：无 waiting_budget Run。"""
+    return
+    yield  # pragma: no cover
+
+
+async def _always_false() -> bool:
+    """单元测试占位：waiting_budget 永不释放。"""
+    return False
+
+
 class FakeRedis:
     """提供测试所需的最小异步 Redis 语义。"""
 
@@ -46,6 +57,10 @@ class FakeRedis:
 
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
+
+    async def incr(self, key: str) -> int:
+        self.values[key] = str(int(self.values.get(key, "0")) + 1)
+        return int(self.values[key])
 
     async def delete(self, key: str) -> int:
         existed = key in self.values
@@ -374,15 +389,21 @@ async def test_worker_execution_uses_controlled_tool_registry(
         async def scalar(self, _statement: object) -> object | None:
             return next(self._results)
 
+        async def get(self, _model: object, pk: object) -> object:
+            return SimpleNamespace(id=pk, tenant_id=uuid.uuid4())
+
         async def commit(self) -> None:
             captured["committed"] = True
 
     class FakeCoordinator:
         """记录 Worker 注入协调器的注册表。"""
 
-        def __init__(self, *, tool_registry: object, event_store: object) -> None:
+        def __init__(
+            self, *, tool_registry: object, event_store: object, budget: object = None
+        ) -> None:
             captured["registry"] = tool_registry
             captured["event_store"] = event_store
+            captured["budget"] = budget
 
         async def run(self, *_args: object, **kwargs: object) -> None:
             captured["approval_id"] = kwargs["approval_id"]
@@ -392,7 +413,7 @@ async def test_worker_execution_uses_controlled_tool_registry(
     monkeypatch.setattr(agent_worker_module, "AgentCoordinator", FakeCoordinator)
     monkeypatch.setattr(
         agent_worker_module,
-        "build_phase6_registry",
+        "build_agent_registry",
         lambda: expected_registry,
         raising=False,
     )
@@ -409,6 +430,13 @@ async def test_worker_execution_uses_controlled_tool_registry(
         SimpleNamespace(is_cancelled=lambda: False),
     )
 
+    from app.core.config import settings
+    from app.services.agent.coordinator import CoordinatorBudget
+
+    budget = captured["budget"]
+    assert isinstance(budget, CoordinatorBudget)
+    assert budget.max_tokens == settings.agent_default_max_tokens
+    assert budget.max_cost_cny is not None and budget.max_cost_cny > 0
     assert captured["registry"] is expected_registry
     assert captured["approval_id"] is None
     # 助理没有人格行时必须传空串，调用方据此不插入空 system 消息。
@@ -493,7 +521,13 @@ async def test_recovery_requeues_running_run_without_lease() -> None:
         statuses[_run_id] = AgentRunStatus.queued
         await queue.enqueue(_tenant_id, _run_id)
 
-    recovery = RecoveryWorker(queue, list_running=list_running, requeue=requeue)
+    recovery = RecoveryWorker(
+        queue,
+        list_running=list_running,
+        requeue=requeue,
+        list_waiting_budget=lambda: _no_waiting_budget(),
+        release_waiting_budget=lambda t, r: _always_false(),
+    )
     before = metric_value('agent_recovery_total{reason="lease_lost"}')
     assert await recovery.recover_once() == 1
     assert statuses[run_id] is AgentRunStatus.queued
@@ -516,7 +550,13 @@ async def test_recovery_requeues_queued_run_without_pending_marker() -> None:
     async def requeue(_tenant_id: uuid.UUID, _run_id: uuid.UUID) -> None:
         await queue.enqueue(_tenant_id, _run_id)
 
-    recovery = RecoveryWorker(queue, list_running=list_recoverable, requeue=requeue)
+    recovery = RecoveryWorker(
+        queue,
+        list_running=list_recoverable,
+        requeue=requeue,
+        list_waiting_budget=lambda: _no_waiting_budget(),
+        release_waiting_budget=lambda t, r: _always_false(),
+    )
     assert await recovery.recover_once() == 1
     assert await queue.dequeue(tenant_id) == QueueItem(tenant_id, run_id)
 
@@ -525,3 +565,77 @@ async def _persist_event(event: FakeEvent) -> FakeEvent:
     """测试用持久化回调。"""
 
     return event
+
+
+async def test_queue_timestamp_survives_delivery_recovery_and_ack() -> None:
+    """首次入队时间随原始 delivery 保存，恢复和 ACK 不生成新时间。"""
+    import json
+
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+    user_namespace, run_id = uuid.uuid4(), uuid.uuid4()
+    await queue.enqueue(user_namespace, run_id)
+    original = redis.lists[queue.queue_key()][0]
+    assert json.loads(original)["enqueued_at"]
+    item = await queue.dequeue()
+    assert item is not None
+    assert item.tenant_id == user_namespace
+    assert queue._encode_item(item) == original
+    await queue.recover_inflight()
+    assert redis.lists[queue.queue_key()] == [original]
+    await queue.dequeue()
+    await queue.acknowledge(item)
+    assert redis.lists[queue.processing_key()] == []
+    assert not await queue.is_pending(user_namespace, run_id)
+
+
+async def test_legacy_queue_payload_remains_acknowledgeable() -> None:
+    """没有时间字段的旧任务保持原字节编码，兼容历史用户命名空间。"""
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+    payload = queue._encode_item(QueueItem(uuid.uuid4(), uuid.uuid4()))
+    await redis.rpush(queue.queue_key(), payload)
+    item = await queue.dequeue()
+    assert item is not None and item.enqueued_at is None
+    await queue.acknowledge(item)
+    assert redis.lists[queue.processing_key()] == []
+
+
+async def test_consumption_counts_only_handler_dispatch() -> None:
+    """空轮询和重复租约不计消费，实际交给执行器的任务计一次且有 TTL。"""
+    redis = FakeRedis()
+    queue = AgentQueue(redis)
+
+    async def handler(_item: QueueItem, _token: CancellationToken) -> None:
+        return None
+
+    worker = AgentWorker(queue, handler)
+    assert not await worker.run_once(asyncio.Event())
+    assert not any(key.startswith("agent:consumed:") for key in redis.values)
+    await queue.enqueue(uuid.uuid4(), uuid.uuid4())
+    assert await worker.run_once(asyncio.Event())
+    keys = [key for key in redis.values if key.startswith("agent:consumed:")]
+    assert len(keys) == 1
+    assert redis.values[keys[0]] == "1"
+    assert redis.expiry[keys[0]] == 180
+
+
+async def test_consumption_telemetry_failure_does_not_skip_handler() -> None:
+    """消费统计失败不能让已经取得有效租约的任务被跳过。"""
+
+    class FailingCounterRedis(FakeRedis):
+        async def incr(self, key: str) -> int:
+            raise OSError("synthetic metrics outage")
+
+    redis = FailingCounterRedis()
+    queue = AgentQueue(redis)
+    calls = []
+
+    async def handler(item: QueueItem, _token: CancellationToken) -> None:
+        calls.append(item.run_id)
+
+    user_id, run_id = uuid.uuid4(), uuid.uuid4()
+    await queue.enqueue(user_id, run_id)
+    assert await AgentWorker(queue, handler).run_once(asyncio.Event())
+    assert calls == [run_id]
+    assert await queue.lease_owner(user_id, run_id) is None

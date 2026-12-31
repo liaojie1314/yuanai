@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, hash_password
 from app.models.user import User
+from app.services.governance.tenant_service import ensure_personal_tenant
 from app.services.tool_runtime_service import ToolRuntimeService
 
 
@@ -49,6 +50,7 @@ async def test_connection_and_artifact_access_are_tenant_scoped(
         hashed_password=hash_password("Test1234!"),
     )
     db.add(other)
+    await ensure_personal_tenant(db, other)
     await db.commit()
     await db.refresh(other)
 
@@ -72,6 +74,7 @@ async def test_connection_and_artifact_access_are_tenant_scoped(
     service = ToolRuntimeService()
     artifact = await service.create_artifact(
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         data=b"tenant report",
         name="tenant-report.txt",
         mime_type="text/plain",
@@ -180,6 +183,7 @@ async def test_node_token_renewal_requires_registered_private_key(
 
     node = await db.scalar(select(ExecutionNode).where(ExecutionNode.id == node_id))
     assert node is not None
+    assert node.policy["negotiated_protocol_version"] == settings.execution_node_protocol_version
     expired_token = create_node_token(node, expires_at=datetime.now(UTC) - timedelta(minutes=1))
 
     def renewal_body(token: str, signature: bytes) -> dict[str, str]:

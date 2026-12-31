@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.models.file import File
 from app.services.knowledge_ocr import OcrUnavailableError, resolve_ocr_backend
 from app.services.knowledge_parse import UnsupportedDocumentError, parse_document
-from app.services.storage_service import storage
+from app.services.storage_service import LocalStorageService, storage
 from app.tools.contracts import (
     SideEffect,
     ToolContext,
@@ -38,6 +38,8 @@ MAX_OCR_CHARS = 20_000
 MAX_DOCUMENT_BLOCKS = 500
 # 单个单元格/段落/幻灯片标题的字符上限
 MAX_BLOCK_CHARS = 5_000
+# 文档字节会先编码为有界传输载荷，再由 Runtime 转成 Artifact 引用。
+MAX_DOCUMENT_OUTPUT_BYTES = 2 * 1024 * 1024
 # 文件名会被当作 Artifact 名称使用，只接受单一路径片段
 _UNSAFE_NAME_PATTERN = re.compile(r"[/\\\x00]")
 
@@ -70,6 +72,7 @@ _IMAGE_OCR_SPEC = ToolSpec(
     },
     risk_level=ToolRisk.read,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=60,
     max_output_bytes=48 * 1024,
     required_scopes={"files.read"},
@@ -104,8 +107,10 @@ _DOCX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "docx"},
 )
@@ -148,8 +153,10 @@ _XLSX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "xlsx"},
 )
@@ -187,8 +194,10 @@ _PPTX_WRITE_SPEC = ToolSpec(
     output_schema={"type": "object"},
     risk_level=ToolRisk.local_write,
     execution_location="cloud",
+    data_region="local" if isinstance(storage, LocalStorageService) else None,
     timeout_seconds=30,
     side_effect=SideEffect.local_write,
+    max_output_bytes=MAX_DOCUMENT_OUTPUT_BYTES,
     required_scopes={"workspace.write"},
     tags={"files", "artifact", "pptx"},
 )
@@ -396,7 +405,7 @@ async def pptx_write(arguments: dict[str, object], _context: ToolContext) -> Too
     return _workspace_document(name, payload, _PPTX_MIME)
 
 
-PHASE6_WAVE2_BUILTINS = (
+CONTENT_GENERATION_BUILTINS = (
     (_IMAGE_OCR_SPEC, image_ocr),
     (_DOCX_WRITE_SPEC, docx_write),
     (_XLSX_WRITE_SPEC, xlsx_write),
@@ -405,7 +414,7 @@ PHASE6_WAVE2_BUILTINS = (
 
 __all__ = [
     "MAX_OCR_CHARS",
-    "PHASE6_WAVE2_BUILTINS",
+    "CONTENT_GENERATION_BUILTINS",
     "build_docx",
     "build_pptx",
     "build_xlsx",

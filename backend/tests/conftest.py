@@ -50,7 +50,7 @@ os.environ.setdefault("LOCAL_UPLOADS_DIR", "./uploads-test")
 
 from app.core.config import settings  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
-from app.core.security import create_access_token, hash_password  # noqa: E402
+from app.core.security import create_access_token, hash_password, mfa_binding  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
 
@@ -72,7 +72,10 @@ _TRUNCATE_SQL = text(
     "knowledge_sources, knowledge_base_members, knowledge_bases, ingestion_jobs, "
     "skill_evaluations, skill_installations, skill_versions, skills, "
     "automation_runs, automation_triggers, automations, webhook_endpoints, "
-    "agent_events, agent_steps, approval_requests, agent_runs, assistants, users "
+    "agent_model_calls, agent_events, agent_steps, approval_requests, agent_runs, assistants, "
+    "feature_flags, safety_events, audit_events, model_configs, model_prices, "
+    "user_budgets, policy_versions, data_jobs, data_retentions, "
+    "break_glass_requests, tenants, users "
     "RESTART IDENTITY CASCADE"
 )
 
@@ -114,6 +117,23 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
             await conn.run_sync(Base.metadata.create_all)
+            # 审计表不可变触发器同样只存在于迁移里，这里手动补齐（与 z3f4a5b6c7d8 一致）
+            await conn.execute(
+                text(
+                    "CREATE OR REPLACE FUNCTION audit_events_immutable() RETURNS trigger AS $$ "
+                    "BEGIN RAISE EXCEPTION 'audit_events is append-only'; END; "
+                    "$$ LANGUAGE plpgsql"
+                )
+            )
+            await conn.execute(
+                text("DROP TRIGGER IF EXISTS audit_events_immutable ON audit_events")
+            )
+            await conn.execute(
+                text(
+                    "CREATE TRIGGER audit_events_immutable BEFORE UPDATE OR DELETE ON audit_events "
+                    "FOR EACH ROW EXECUTE FUNCTION audit_events_immutable()"
+                )
+            )
         await engine.dispose()
 
     asyncio.run(_create())
@@ -223,7 +243,13 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
 @pytest.fixture
 async def test_user(db: AsyncSession) -> User:
-    """创建并持久化测试用户（密码: Test1234!）。"""
+    """创建并持久化绑定 personal 租户的测试用户（密码: Test1234!）。
+
+    核心表 tenant_id 列 NOT NULL 之后，任何写库测试都要求用户先有租户，
+    因此首次写入用户前必须绑定租户再提交。
+    """
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
     user = User(
         id=uuid.uuid4(),
         email="test@example.com",
@@ -231,6 +257,7 @@ async def test_user(db: AsyncSession) -> User:
         hashed_password=hash_password("Test1234!"),
     )
     db.add(user)
+    await ensure_personal_tenant(db, user)
     await db.commit()
     await db.refresh(user)
     return user
@@ -241,3 +268,89 @@ def auth_headers(test_user: User) -> dict[str, str]:
     """返回携带有效 access token 的 Authorization 头。"""
     token = create_access_token(str(test_user.id))
     return {"Authorization": f"Bearer {token}"}
+
+
+async def _user_with_role(db: AsyncSession, *, role: str, email: str, username: str) -> User:
+    """按角色创建绑定 personal 租户的测试用户（密码: Test1234!）。"""
+    from app.services.governance.tenant_service import ensure_personal_tenant
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        username=username,
+        hashed_password=hash_password("Test1234!"),
+        role=role,
+        # 权限测试显式持有合成绑定证明；真实 MFA 测试另外建立密文绑定。
+        mfa_enabled=role in {"operator", "security_admin", "platform_admin"},
+        mfa_secret_ref="fixture-mfa-binding"
+        if role in {"operator", "security_admin", "platform_admin"}
+        else None,
+    )
+    db.add(user)
+    await ensure_personal_tenant(db, user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+def _headers_for(user: User) -> dict[str, str]:
+    """为指定用户签发 access token 并组装 Authorization 头。"""
+    proof = mfa_binding(user.mfa_secret_ref) if user.mfa_enabled and user.mfa_secret_ref else None
+    token = create_access_token(str(user.id), mfa=proof)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def admin_user(db: AsyncSession) -> User:
+    """platform_admin 角色测试用户（权限矩阵全量）。"""
+    return await _user_with_role(
+        db, role="platform_admin", email="admin@example.com", username="adminuser"
+    )
+
+
+@pytest.fixture
+def admin_auth_headers(admin_user: User) -> dict[str, str]:
+    """platform_admin 用户的 Authorization 头。"""
+    return _headers_for(admin_user)
+
+
+@pytest.fixture
+async def operator_user(db: AsyncSession) -> User:
+    """operator 角色测试用户（运营只读 + 工具/节点/模型写）。"""
+    return await _user_with_role(
+        db, role="operator", email="operator@example.com", username="operatoruser"
+    )
+
+
+@pytest.fixture
+def operator_auth_headers(operator_user: User) -> dict[str, str]:
+    """operator 用户的 Authorization 头。"""
+    return _headers_for(operator_user)
+
+
+@pytest.fixture
+async def support_user(db: AsyncSession) -> User:
+    """support 角色测试用户（仅脱敏诊断）。"""
+    return await _user_with_role(
+        db, role="support", email="support@example.com", username="supportuser"
+    )
+
+
+@pytest.fixture
+def support_auth_headers(support_user: User) -> dict[str, str]:
+    """support 用户的 Authorization 头。"""
+    return _headers_for(support_user)
+
+
+@pytest.fixture
+async def security_admin_user(db: AsyncSession) -> User:
+    """security_admin 角色测试用户（审计/策略/break-glass 安全簇）。"""
+    return await _user_with_role(
+        db, role="security_admin", email="security@example.com", username="securityuser"
+    )
+
+
+@pytest.fixture
+def security_admin_auth_headers(security_admin_user: User) -> dict[str, str]:
+    """security_admin 用户的 Authorization 头。"""
+    return _headers_for(security_admin_user)

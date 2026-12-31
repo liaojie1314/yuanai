@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.tool_runtime import (
@@ -40,6 +40,7 @@ from app.schemas.tool_runtime import (
     ToolExecuteRequest,
     ToolExecutionResponse,
 )
+from app.services import mcp_management_service
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import (
     ToolRuntimeError,
@@ -125,19 +126,21 @@ async def delete_tool_connection(
 
 @router.post("/tool-executions", response_model=ToolExecutionResponse, status_code=202)
 async def create_tool_execution(
-    req: ToolExecuteRequest, current_user: CurrentUser, db: DB
+    req: ToolExecuteRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> ToolExecution:
     """登记并执行低风险工具；有副作用工具只进入 waiting，不会绕过审批。"""
 
     try:
         return await runtime.create_manual_execution(
             user_id=current_user.id,
+            tenant_id=ctx[0],
             tool_name=req.tool_name,
             arguments=req.arguments,
             execution_location=req.execution_location,
             db=db,
             run_id=req.run_id,
             node_id=req.node_id,
+            connection_id=req.connection_id,
             idempotency_key=req.idempotency_key,
         )
     except ToolRuntimeError as error:
@@ -229,12 +232,13 @@ async def delete_artifact(artifact_id: uuid.UUID, current_user: CurrentUser, db:
 
 @router.post("/execution-nodes/pair", response_model=ExecutionNodePairResponse, status_code=201)
 async def pair_execution_node(
-    req: ExecutionNodePairRequest, current_user: CurrentUser, db: DB
+    req: ExecutionNodePairRequest, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> ExecutionNodePairResponse:
     """创建仅显示一次的桌面节点配对挑战。"""
 
     node, code = await runtime.create_pairing(
         user_id=current_user.id,
+        tenant_id=ctx[0],
         name=req.name,
         platform=req.platform,
         app_version=req.app_version,
@@ -485,6 +489,49 @@ async def discover_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, d
         raise HTTPException(status_code=status_code, detail=str(error)) from error
 
 
+@router.post("/mcp-servers/{server_id}/test", response_model=McpServerResponse)
+async def test_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: DB) -> McpServer:
+    """连通性测试：重新发现 schema，成功返回最新快照，失败置 error。"""
+
+    return await discover_mcp_server(server_id, current_user, db)
+
+
+@router.post("/mcp-servers/{server_id}/pause", response_model=McpServerResponse)
+async def pause_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: DB) -> McpServer:
+    """暂停 MCP Server：其全部工具退出可执行目录，直至重新启用。"""
+
+    try:
+        server = await mcp_management_service.pause_server(runtime, server_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "MCP_SERVER_NOT_FOUND") from error
+    await db.commit()
+    await db.refresh(server)
+    return server
+
+
+@router.delete("/mcp-servers/{server_id}", status_code=204)
+async def delete_mcp_server(server_id: uuid.UUID, current_user: CurrentUser, db: DB) -> None:
+    """删除 MCP Server 及其工具注册；保留已产生的执行审计记录。"""
+
+    try:
+        await mcp_management_service.delete_server(runtime, server_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "MCP_SERVER_NOT_FOUND") from error
+    await db.commit()
+
+
+@router.get("/tool-executions/{execution_id}", response_model=ToolExecutionResponse)
+async def get_tool_execution(
+    execution_id: uuid.UUID, current_user: CurrentUser, db: DB
+) -> ToolExecution:
+    """单条工具执行审计快照；仅属主可见。"""
+
+    try:
+        return await mcp_management_service.get_execution(execution_id, current_user.id, db)
+    except ToolRuntimeError as error:
+        raise HTTPException(404, "TOOL_EXECUTION_NOT_FOUND") from error
+
+
 @router.post("/mcp-servers/{server_id}/tools", response_model=McpServerResponse)
 async def enable_mcp_tools(
     server_id: uuid.UUID,
@@ -516,6 +563,7 @@ async def execute_mcp_tool(
     req: McpToolExecuteRequest,
     current_user: CurrentUser,
     db: DB,
+    ctx: TenantContext,
 ) -> ToolExecution:
     """调用明确启用的 MCP 工具；未声明只读的工具只登记为 waiting。"""
 
@@ -523,6 +571,7 @@ async def execute_mcp_tool(
         return await runtime.create_mcp_execution(
             server_id,
             user_id=current_user.id,
+            tenant_id=ctx[0],
             tool_name=req.tool_name,
             arguments=req.arguments,
             run_id=req.run_id,

@@ -43,7 +43,7 @@ _VERBOSITY_TEXT = {
     PersonaVerbosity.detailed: "回答可以展开细节",
 }
 
-# 截断顺序：phase-7 §8.5.4「按开场白 → 语气 → 偏好顺序截断」，列在前面的先被丢弃。
+# 截断顺序：按开场白 → 语气 → 偏好顺序截断，列在前面的先被丢弃。
 _TRUNCATABLE_FIELDS = ("greeting", "tone", "verbosity")
 
 
@@ -247,11 +247,11 @@ async def list_persona_versions(
 
 
 async def save_persona(
-    *, assistant_id: uuid.UUID, changes: dict[str, object], db: AsyncSession
+    *, assistant_id: uuid.UUID, tenant_id: uuid.UUID, changes: dict[str, object], db: AsyncSession
 ) -> AssistantPersona:
     """保存人格并生成一个新版本；``changes`` 里没有的字段保持原值。"""
 
-    persona = await persona_for_write(assistant_id=assistant_id, db=db)
+    persona = await persona_for_write(assistant_id=assistant_id, tenant_id=tenant_id, db=db)
     for field, value in changes.items():
         if field not in PERSONA_EDITABLE_FIELDS and field != "forbidden_topics":
             raise PersonaFieldError(field)
@@ -261,7 +261,7 @@ async def save_persona(
 
 
 async def rollback_persona(
-    *, assistant_id: uuid.UUID, version: int, db: AsyncSession
+    *, assistant_id: uuid.UUID, tenant_id: uuid.UUID, version: int, db: AsyncSession
 ) -> AssistantPersona:
     """用指定版本的快照内容生成一个新版本。
 
@@ -277,7 +277,7 @@ async def rollback_persona(
     )
     if snapshot is None:
         raise PersonaVersionNotFoundError(version)
-    persona = await persona_for_write(assistant_id=assistant_id, db=db)
+    persona = await persona_for_write(assistant_id=assistant_id, tenant_id=tenant_id, db=db)
     for field, value in snapshot.payload.items():
         if field in PERSONA_EDITABLE_FIELDS or field == "forbidden_topics":
             setattr(persona, field, coerce_persona_value(field, value))
@@ -302,16 +302,19 @@ async def bump_version(
     return snapshot
 
 
-async def persona_for_write(*, assistant_id: uuid.UUID, db: AsyncSession) -> AssistantPersona:
+async def persona_for_write(
+    *, assistant_id: uuid.UUID, tenant_id: uuid.UUID, db: AsyncSession
+) -> AssistantPersona:
     """取出可写的人格行，并保证当前版本在历史里有对应快照。
 
     补写基线快照是为了让首次保存之后仍能回滚到初始态 ——
     少了它，历史里最早的一条就是「改完之后」，回滚到 1 无路可走。
+    ``tenant_id`` 由调用方从助理行或当前用户显式带上。
     """
 
     persona = await load_persona(assistant_id=assistant_id, db=db)
     if persona is None:
-        persona = AssistantPersona(assistant_id=assistant_id)
+        persona = AssistantPersona(assistant_id=assistant_id, tenant_id=tenant_id)
         db.add(persona)
         await db.flush()
         await db.refresh(persona)

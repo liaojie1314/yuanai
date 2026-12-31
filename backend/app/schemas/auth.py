@@ -1,8 +1,9 @@
 import re
 import uuid
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -144,6 +145,8 @@ class UserResponse(BaseModel):
     github_id: str | None = None
     google_id: str | None = None
     created_at: datetime
+    role: str = "user"
+    mfa_enabled: bool = False
 
 
 class AuthResponse(BaseModel):
@@ -152,6 +155,50 @@ class AuthResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class MfaRequiredResponse(BaseModel):
+    """主认证通过后的受限质询；不包含普通会话令牌或用户资料。"""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+    mfa_required: Literal[True] = True
+    mfa_token: str
+    enrollment_required: bool = False
+
+
+AuthResult = AuthResponse | MfaRequiredResponse
+
+
+class MfaChallengeRequest(BaseModel):
+    """用短时质询令牌提交 TOTP 或一次性恢复码。"""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+    mfa_token: str = Field(min_length=1, max_length=2048)
+    code: str = Field(pattern=r"^(?:[0-9]{6}|[0-9a-fA-F]{8})$")
+
+
+class MfaCodeRequest(BaseModel):
+    """绑定和禁用只接受六位 TOTP；兼容旧调用者附带的质询字段。"""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    mfa_token: str | None = None
+
+
+class MfaSetupResponse(BaseModel):
+    """客户端内存使用的首次绑定信息。"""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+    secret: str
+    otpauth_uri: str
+
+
+class MfaEnableResponse(BaseModel):
+    """首次绑定完成后的一次性恢复码和经过 MFA 的正式会话。"""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+    recovery_codes: list[str]
+    auth: AuthResponse
 
 
 class UpdateUserRequest(BaseModel):

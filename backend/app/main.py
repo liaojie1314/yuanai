@@ -1,20 +1,26 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
+from app.api.rate_limits import enforce_request_limits
 from app.api.v1 import (
+    admin,
     admin_agent,
+    admin_runs,
     agent,
     auth,
     automations,
+    break_glass,
     chat,
     knowledge,
+    me,
     media,
     memories,
     models,
@@ -28,8 +34,12 @@ from app.api.v1 import (
     webhooks,
 )
 from app.api.v1 import files as files_router
+from app.api.v1.admin import approvals as admin_approvals
 from app.core.config import settings
+from app.core.database import engine
 from app.core.metrics import render_metrics
+from app.core.redis import redis_client
+from app.observability import tracing
 
 
 @asynccontextmanager
@@ -38,14 +48,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     Startup：
       - 若使用 S3 后端，确保目标 bucket 存在（MinIO 首次启动时需自动创建）。
+      - 初始化 OTel 追踪（未配置 OTLP 端点时 no-op）与 Sentry（未配置 DSN 时不初始化）。
     Shutdown：显式关闭所有 AI 单例 client，规避 httpx GC 时的
     ``AsyncHttpxClientWrapper.__del__`` 报错。
     """
     # ── startup ──────────────────────────────────────────────
-    from app.core.database import engine
     from app.services.ai_service import _AI_CLIENTS
     from app.services.media_generation_service import run_media_generation_worker
     from app.services.storage_service import storage
+    from app.workers.data_rights_worker import run_data_rights_worker
 
     # 连接池里的 asyncpg 连接绑定在创建它的事件循环上。进程内重启 lifespan 时
     # （测试里的多个 TestClient、热重载）池中可能残留属于已关闭循环的连接，
@@ -64,17 +75,22 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             pass
     stop_media_worker = asyncio.Event()
     media_worker = asyncio.create_task(run_media_generation_worker(stop_media_worker))
-    yield
-    stop_media_worker.set()
-    await media_worker
-    # ── shutdown ─────────────────────────────────────────────
-    for client in _AI_CLIENTS.values():
-        await client.close()
-    _AI_CLIENTS.clear()
-    # 连接池里的 asyncpg 连接绑定在当前事件循环上。不释放就退出，下一个
-    # 事件循环（进程内重启、测试里的第二个 TestClient）会拿到属于旧循环的连接，
-    # 报 "attached to a different loop"。
-    await engine.dispose()
+    stop_data_worker = asyncio.Event()
+    data_worker = asyncio.create_task(run_data_rights_worker(stop_data_worker))
+    try:
+        yield
+    finally:
+        stop_data_worker.set()
+        data_worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await data_worker
+        stop_media_worker.set()
+        await media_worker
+        for client in _AI_CLIENTS.values():
+            await client.close()
+        _AI_CLIENTS.clear()
+        await engine.dispose()
+        tracing.flush()
 
 
 app = FastAPI(
@@ -83,6 +99,7 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
+    dependencies=[Depends(enforce_request_limits)],
 )
 
 app.add_middleware(
@@ -90,6 +107,8 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:3004",
+        "http://127.0.0.1:3004",
         "http://localhost:5173",
         "yuanai-app://renderer",
     ],
@@ -117,6 +136,13 @@ app.include_router(agent.router, prefix="/api/v1")
 app.include_router(personas.router, prefix="/api/v1")
 app.include_router(personas.candidates_router, prefix="/api/v1")
 app.include_router(admin_agent.router, prefix="/api/v1")
+for _admin_router in admin.ALL_ROUTERS:
+    app.include_router(_admin_router, prefix="/api/v1")
+app.include_router(admin_approvals.approvals, prefix="/api/v1")
+app.include_router(admin_approvals.automations, prefix="/api/v1")
+app.include_router(break_glass.router, prefix="/api/v1")
+app.include_router(admin_runs.router, prefix="/api/v1")
+app.include_router(me.router, prefix="/api/v1")
 app.include_router(tools.router, prefix="/api/v1")
 app.include_router(memories.router, prefix="/api/v1")
 app.include_router(skills.router, prefix="/api/v1")
@@ -127,8 +153,40 @@ app.include_router(webhooks.router, prefix="/api/v1")
 
 
 @app.get("/health")
-async def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+async def health_check() -> dict[str, object]:
+    """健康检查：逐组件探活 DB 与 Redis，各 1 秒超时。
+
+    失败组件如实标 ``fail`` 且整体状态为 ``degraded``，HTTP 仍返回 200 ——
+    探针只判断进程可达，组件级故障交给告警按 ``components`` 字段处理。
+    """
+
+    components = {"db": await _check_database(), "redis": await _check_redis()}
+    status = "ok" if all(value == "ok" for value in components.values()) else "degraded"
+    return {"status": status, "components": components}
+
+
+async def _check_database() -> str:
+    """执行一次 ``SELECT 1``，1 秒内未完成或出错按组件不可用处理。"""
+
+    try:
+        async with asyncio.timeout(1.0):
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+    except Exception:
+        # 任何失败（连接、认证、超时）都等价：组件当前不可用。
+        return "fail"
+    return "ok"
+
+
+async def _check_redis() -> str:
+    """执行一次 Redis ``PING``，1 秒内未完成或出错按组件不可用处理。"""
+
+    try:
+        async with asyncio.timeout(1.0):
+            await redis_client.ping()
+    except Exception:
+        return "fail"
+    return "ok"
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
@@ -141,3 +199,6 @@ async def metrics() -> str:
     """
 
     return render_metrics()
+
+
+tracing.setup_app(app)

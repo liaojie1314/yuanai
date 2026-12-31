@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.file import File
 from app.services import storage_service
 from app.tools.builtin.content_generation import (
+    CONTENT_GENERATION_BUILTINS,
     MAX_OCR_CHARS,
-    PHASE6_WAVE2_BUILTINS,
     _document_filename,
     build_docx,
     build_pptx,
@@ -49,7 +49,7 @@ from app.tools.registry import validate_arguments_against_schema
 def _spec(name: str) -> object:
     """按结果形状取出某个 Wave 2 工具的 spec。"""
 
-    for spec, _handler in PHASE6_WAVE2_BUILTINS:
+    for spec, _handler in CONTENT_GENERATION_BUILTINS:
         if spec.name == name:
             return spec
     raise AssertionError(f"未注册的工具 {name}")
@@ -61,10 +61,10 @@ def _spec(name: str) -> object:
 def test_wave2_tools_are_registered_once_each() -> None:
     """四个 Wave 2 工具各自只注册一次，且都在 cloud 执行。"""
 
-    names = [spec.name for spec, _handler in PHASE6_WAVE2_BUILTINS]
+    names = [spec.name for spec, _handler in CONTENT_GENERATION_BUILTINS]
     assert names == ["image_ocr", "docx_write", "xlsx_write", "pptx_write"]
     assert len(set(names)) == len(names)
-    for spec, _handler in PHASE6_WAVE2_BUILTINS:
+    for spec, _handler in CONTENT_GENERATION_BUILTINS:
         assert spec.execution_location == "cloud"
 
 
@@ -246,12 +246,13 @@ async def test_pptx_write_returns_base64_workspace_payload() -> None:
 # ── 图片 OCR ──────────────────────────────────────────────────────────────────
 
 
-async def _create_image_file(db: AsyncSession, user_id: uuid.UUID) -> File:
+async def _create_image_file(db: AsyncSession, user_id: uuid.UUID, tenant_id: uuid.UUID) -> File:
     """登记一条指向假图片对象的 files 行。"""
 
     file = File(
         id=uuid.uuid4(),
         user_id=user_id,
+        tenant_id=tenant_id,
         filename="扫描件1.png",
         mime_type="image/png",
         size_bytes=8,
@@ -268,7 +269,7 @@ async def test_image_ocr_uses_the_injected_backend(
 ) -> None:
     """OCR 工具必须走 knowledge_ocr 适配层，测试用假后端避免下载模型权重。"""
 
-    file = await _create_image_file(db, test_user.id)
+    file = await _create_image_file(db, test_user.id, test_user.tenant_id)
     monkeypatch.setattr(
         "app.tools.builtin.content_generation.resolve_ocr_backend",
         lambda: lambda _data: "识别出的第一行\n识别出的第二行",
@@ -289,7 +290,7 @@ async def test_image_ocr_degrades_when_rapidocr_is_missing(
 ) -> None:
     """未安装 RapidOCR 时必须返回可识别的降级状态，不能抛栈把工具执行打成失败。"""
 
-    file = await _create_image_file(db, test_user.id)
+    file = await _create_image_file(db, test_user.id, test_user.tenant_id)
     # resolve_ocr_backend 在引擎不可用时返回 None（记 warning，不抛）
     monkeypatch.setattr("app.tools.builtin.content_generation.resolve_ocr_backend", lambda: None)
     monkeypatch.setattr(storage_service.storage, "get_object", AsyncMock(return_value=b"fake-png"))
@@ -308,7 +309,7 @@ async def test_image_ocr_truncates_long_recognition(
 ) -> None:
     """识别结果超过上限时截断并置 truncated，避免撑爆模型上下文。"""
 
-    file = await _create_image_file(db, test_user.id)
+    file = await _create_image_file(db, test_user.id, test_user.tenant_id)
     monkeypatch.setattr(
         "app.tools.builtin.content_generation.resolve_ocr_backend",
         lambda: lambda _data: "字" * (MAX_OCR_CHARS + 50),
@@ -327,7 +328,7 @@ async def test_image_ocr_rejects_another_tenants_file(
 ) -> None:
     """跨租户的 file_id 必须当作不存在，不得读取对象存储。"""
 
-    file = await _create_image_file(db, test_user.id)
+    file = await _create_image_file(db, test_user.id, test_user.tenant_id)
     get_object = AsyncMock(return_value=b"fake-png")
     monkeypatch.setattr(storage_service.storage, "get_object", get_object)
 
@@ -346,6 +347,7 @@ async def test_image_ocr_rejects_a_non_image_file(
     file = File(
         id=uuid.uuid4(),
         user_id=test_user.id,
+        tenant_id=test_user.tenant_id,
         filename="测试文档3.pdf",
         mime_type="application/pdf",
         size_bytes=8,
@@ -383,7 +385,7 @@ def test_read_clipboard_is_desktop_only_and_never_idempotent() -> None:
 
 
 def test_read_clipboard_risk_forces_per_call_approval() -> None:
-    """phase-6 §9.4 要求每次确认；read 等级会被 PolicyEngine 自动放行，因此必须更高。"""
+    """剪贴板读取必须每次确认；read 等级会被 PolicyEngine 自动放行，因此必须更高。"""
 
     assert READ_CLIPBOARD_SPEC.risk_level is not ToolRisk.read
     assert READ_CLIPBOARD_SPEC.risk_level is not ToolRisk.low

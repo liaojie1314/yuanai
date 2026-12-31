@@ -24,10 +24,13 @@ from app.models.conversation import Conversation
 from app.models.file import File, MessageFile
 from app.models.message import Message, MessageRole
 from app.models.persona import AssistantPersona
+from app.models.user import User
 from app.schemas.chat import SendMessageRequest
+from app.services.ai_service import CONVERSATION_TITLE_MODEL
 from app.services.assistant_service import resolve_conversation_assistant
 from app.services.conversation_title_service import ConversationTitleResult, fallback_title
 from app.services.file_extract_service import extract_preview, preview_context
+from app.services.governance import model_registry_service, policy_service
 from app.services.memory_queue import enqueue_persona_candidate
 from app.services.persona_candidate_service import looks_like_style_correction
 from app.services.persona_service import build_chat_system_messages
@@ -102,6 +105,28 @@ async def build_openai_messages(
     return result
 
 
+async def resolve_chat_model(
+    model: str,
+    *,
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    policy: policy_service.EffectivePolicy | None = None,
+) -> str:
+    """所有聊天入口在开流前校验相同的模型、熔断与地区限制。"""
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(401, {"code": "AUTH_TOKEN_INVALID", "message": "登录状态无效"})
+    if policy is None:
+        policy = await policy_service.resolve(db, user.tenant_id, user.id)
+    try:
+        actual_model, _reason = await model_registry_service.resolve_model(
+            db, model, user, policy=policy
+        )
+    except model_registry_service.ModelGovernanceError as error:
+        raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
+    return actual_model
+
+
 async def stream_chat_response(
     req: SendMessageRequest,
     *,
@@ -111,7 +136,12 @@ async def stream_chat_response(
     title_generator: Callable[[uuid.UUID, str], Awaitable[ConversationTitleResult | None]],
 ) -> StreamingResponse:
     """准备聊天事务、历史上下文并返回 SSE 响应。"""
+
     conv = await get_user_conversation(req.conversation_id, user_id, db)
+    # 会话绑定决定人格与策略，主模型和自动标题共用本次解析结果。
+    assistant = await resolve_conversation_assistant(conv, user_id=user_id, db=db)
+    policy = await policy_service.resolve(db, conv.tenant_id, user_id, assistant.id)
+    req.model = await resolve_chat_model(req.model, user_id=user_id, db=db, policy=policy)
     if req.replace_message_id is not None and req.regenerate_from_message_id is not None:
         raise HTTPException(
             422,
@@ -142,6 +172,17 @@ async def stream_chat_response(
         first_message = existing.scalar_one_or_none() is None
 
     title_fallback: dict[str, str] | None = None
+    generate_ai_title = False
+    if first_message:
+        try:
+            title_model = await resolve_chat_model(
+                CONVERSATION_TITLE_MODEL, user_id=user_id, db=db, policy=policy
+            )
+            # 自动标题只使用既定模型；被拒绝或改道时保留本地标题。
+            generate_ai_title = title_model == CONVERSATION_TITLE_MODEL
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
     if req.replace_message_id is None:
         user_msg: Message = Message(
             conv_id=conv.id,
@@ -181,7 +222,7 @@ async def stream_chat_response(
     conv.last_message_at = assistant_msg.created_at
     if first_message:
         conv.title = fallback_title(req.message.content)
-        conv.title_source = "fallback"
+        conv.title_source = "fallback" if generate_ai_title else "fallback_final"
         conv.title_generated_at = now
         title_fallback = {
             "conversation_id": str(conv.id),
@@ -194,7 +235,7 @@ async def stream_chat_response(
     await db.refresh(assistant_msg)
 
     title_task: asyncio.Task[ConversationTitleResult | None] | None = None
-    if first_message:
+    if generate_ai_title:
         title_task = asyncio.ensure_future(title_generator(conv.id, req.message.content))
 
     attached_files: list[File] = []
@@ -232,8 +273,6 @@ async def stream_chat_response(
         )
         for message_file, attached_file in file_rows.all():
             files_by_message_id.setdefault(message_file.message_id, []).append(attached_file)
-    # 人格在两条链路一致生效：助理按「会话绑定 → 用户默认」解析，解析不出就现建。
-    assistant = await resolve_conversation_assistant(conv, user_id=user_id, db=db)
     persona = await db.scalar(
         select(AssistantPersona).where(AssistantPersona.assistant_id == assistant.id)
     )

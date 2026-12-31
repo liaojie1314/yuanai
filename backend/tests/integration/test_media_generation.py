@@ -119,6 +119,7 @@ class TestMediaGenerationTasks:
         """历史同时间戳数据也必须稳定显示为提问后紧跟对应任务卡。"""
         conversation = Conversation(
             user_id=test_user.id,
+            tenant_id=test_user.tenant_id,
             title="历史媒体任务",
             model="agnes-2.5-flash",
         )
@@ -145,6 +146,7 @@ class TestMediaGenerationTasks:
         await db.flush()
         task = MediaGenerationTask(
             user_id=test_user.id,
+            tenant_id=conversation.tenant_id,
             conversation_id=conversation.id,
             message_id=assistant_message.id,
             kind=MediaGenerationType.image,

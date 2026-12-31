@@ -6,20 +6,25 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { QrCode, Mail, Lock, Eye, EyeOff, KeyRound, Github } from 'lucide-react'
 import AuthPanel from '@/components/auth/AuthPanel'
 import { QrLoginPanel } from '@/components/auth/QrLoginPanel'
+import { MfaPanel } from '@/components/auth/MfaPanel'
 import { useTranslations } from '@/i18n/client'
-import { useLogin } from '@yuanai/core/hooks'
-import { API_BASE_URL } from '@yuanai/core/api'
+import { useLoginWithMfa } from '@yuanai/core/hooks'
+import { API_BASE_URL, isMfaRequired } from '@yuanai/core/api'
+import type { MfaRequiredResponse } from '@yuanai/types'
+import { resolveApiErrorMessage } from '@/lib/apiError'
 import { useToast } from '@/hooks/useToast'
 
 export default function LoginPage(): JSX.Element {
   const t = useTranslations('auth')
+  const translate = useTranslations()
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const loginMutation = useLogin()
+  const loginMutation = useLoginWithMfa()
   const toast = useToast()
 
-  const [tab, setTab] = useState<'emailCode' | 'email'>('emailCode')
+  const [tab, setTab] = useState<'emailCode' | 'email'>('email')
+  const [pending, setPending] = useState<MfaRequiredResponse | null>(null)
   const [showQr, setShowQr] = useState(false)
 
   // Email code tab state
@@ -103,13 +108,17 @@ export default function LoginPage(): JSX.Element {
     if (!ok) return
 
     try {
-      await loginMutation.mutateAsync({ email: email.trim(), password: pwd, remember })
-      redirectAfterLogin()
+      const response = await loginMutation.mutateAsync({
+        email: email.trim(),
+        password: pwd,
+        remember,
+      })
+      if (isMfaRequired(response)) {
+        setPending(response)
+        setPwd('')
+      } else redirectAfterLogin()
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '登录失败，请检查邮箱和密码'
-      const detail = (err as { response?: { data?: { detail?: { message?: string } } } })?.response
-        ?.data?.detail
-      toast.error(detail?.message ?? msg)
+      toast.error(resolveApiErrorMessage(err, translate))
     }
   }
 
@@ -129,7 +138,7 @@ export default function LoginPage(): JSX.Element {
 
       <main className="auth-right">
         <div className="form-card">
-          {!showQr ? (
+          {!showQr && !pending ? (
             <button
               className="qr-toggle"
               title={t('qrLogin')}
@@ -141,11 +150,23 @@ export default function LoginPage(): JSX.Element {
             </button>
           ) : null}
 
-          {showQr ? (
+          {pending ? (
+            <MfaPanel
+              pending={pending}
+              remember={remember}
+              onAuthenticated={redirectAfterLogin}
+              onCancel={() => {
+                setPending(null)
+                setShowQr(false)
+                loginMutation.reset()
+              }}
+            />
+          ) : showQr ? (
             <QrLoginPanel
               deviceName="元AI Web 浏览器"
               onBack={closeQr}
               onAuthenticated={redirectAfterLogin}
+              onMfaRequired={setPending}
             />
           ) : (
             <div>
@@ -317,7 +338,7 @@ export default function LoginPage(): JSX.Element {
             </div>
           )}
 
-          {!showQr ? (
+          {!showQr && !pending ? (
             <>
               <div className="divider">
                 <span>{t('orLoginWith')}</span>

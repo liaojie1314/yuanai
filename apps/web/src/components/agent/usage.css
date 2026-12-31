@@ -1,0 +1,206 @@
+.usage-center {
+  --usage-line: color-mix(in srgb, var(--fg2) 20%, transparent);
+}
+.usage-body {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.usage-panel {
+  position: relative;
+  padding: 24px;
+  margin-bottom: 22px;
+  border: 1px solid var(--usage-line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.usage-panel h2,
+.usage-panel h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.usage-panel p {
+  font-size: 13px;
+  color: var(--fg2);
+  line-height: 1.6;
+}
+.usage-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.usage-heading p {
+  margin: 0;
+}
+.usage-actions,
+.usage-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.usage-button,
+.usage-save {
+  color: var(--fg);
+  background: var(--elevated);
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.usage-button[aria-pressed='true'],
+.usage-save {
+  border: 1px solid var(--brand);
+}
+.usage-save:hover:not(:disabled) {
+  background: var(--brand-light);
+}
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  margin: 28px 0 22px;
+}
+.usage-stats dt,
+.usage-stats small {
+  font-size: 13px;
+  color: var(--fg2);
+}
+.usage-stats dd {
+  margin: 8px 0 0;
+  font-size: clamp(20px, 2.2vw, 28px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.usage-stats small {
+  display: block;
+  margin-top: 4px;
+}
+.usage-panel .usage-note {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--elevated);
+  color: var(--fg);
+}
+.usage-breakdown-heading {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid var(--usage-line);
+}
+.usage-table-scroll {
+  position: relative;
+  overflow-x: auto;
+}
+.usage-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 14px;
+  text-align: left;
+}
+.usage-table-scroll th,
+.usage-table-scroll td {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--usage-line);
+}
+.usage-table-scroll th {
+  font-weight: 500;
+}
+.usage-table-scroll thead {
+  color: var(--fg2);
+}
+.usage-table-scroll tbody th {
+  overflow-wrap: anywhere;
+  max-width: 280px;
+}
+.usage-table-scroll td {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage-pagination {
+  justify-content: flex-end;
+  margin-top: 18px;
+  font-size: 13px;
+}
+.usage-fields {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding: 0;
+  margin: 22px 0 0;
+  border: 0;
+  min-width: 0;
+}
+.usage-fields label,
+.usage-select {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.usage-fields input,
+.usage-select select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--usage-line);
+  border-radius: 7px;
+  font: inherit;
+}
+.usage-select {
+  max-width: 420px;
+  margin-top: 22px;
+}
+.usage-fields button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.usage-panel .usage-error {
+  color: color-mix(in srgb, var(--error) 50%, var(--fg));
+}
+.usage-panel .usage-notice {
+  color: color-mix(in srgb, var(--success) 50%, var(--fg));
+}
+.usage-empty {
+  padding: 24px 0;
+}
+.usage-link {
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.usage-center :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+.usage-table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--fg3) transparent;
+}
+@media (max-width: 720px) {
+  .usage-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .usage-panel {
+    padding: 18px;
+  }
+  .usage-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .usage-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage-fields button {
+    justify-self: stretch;
+  }
+  .usage-center .agent-page-header {
+    flex-direction: column;
+  }
+}

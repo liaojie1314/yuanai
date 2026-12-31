@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentUser, TenantContext
 from app.models.knowledge import (
     IngestionJob,
     KnowledgeBase,
@@ -47,12 +47,16 @@ router = APIRouter(prefix="/knowledge-bases", tags=["knowledge-bases"])
 
 @router.post("", response_model=KnowledgeBaseResponse, status_code=201)
 async def create_base(
-    request: KnowledgeBaseCreate, current_user: CurrentUser, db: DB
+    request: KnowledgeBaseCreate, current_user: CurrentUser, db: DB, ctx: TenantContext
 ) -> KnowledgeBase:
     """创建一个当前用户拥有的知识库。"""
 
     knowledge_base = await create_knowledge_base(
-        owner_id=current_user.id, name=request.name, space_id=request.space_id, db=db
+        owner_id=current_user.id,
+        tenant_id=ctx[0],
+        name=request.name,
+        space_id=request.space_id,
+        db=db,
     )
     await db.commit()
     await db.refresh(knowledge_base)

@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 
 from app.tools.contracts import (
+    ALLOWED_TOOL_DOMAINS,
     ToolArguments,
     ToolContext,
     ToolError,
@@ -56,6 +57,19 @@ def _validate_schema(value: object, schema: Mapping[str, object]) -> None:
     """验证工具使用到的有限 JSON Schema 子集。"""
 
     expected_type = schema.get("type")
+    if isinstance(expected_type, list):
+        supported = {"object", "array", "string", "integer", "number", "boolean"}
+        if not expected_type or any(
+            not isinstance(kind, str) or kind not in supported for kind in expected_type
+        ):
+            raise _schema_error()
+        for kind in expected_type:
+            try:
+                _validate_schema(value, {**schema, "type": kind})
+            except ToolValidationError:
+                continue
+            return
+        raise _schema_error()
     if expected_type == "object":
         if not isinstance(value, Mapping):
             raise _schema_error()
@@ -156,6 +170,10 @@ class ToolRegistry:
 
         return [self._specs[name] for name in sorted(self._specs)]
 
+    def matches_registration(self, spec: ToolSpec, handler: ToolHandler) -> bool:
+        """确认描述和处理器都来自指定注册，防止同名工具冒用资源权限。"""
+        return self._specs.get(spec.name) == spec and self._handlers.get(spec.name) is handler
+
     def validate_arguments(self, name: str, arguments: ToolArguments) -> dict[str, object]:
         """校验工具参数并返回普通字典，供审计和执行共用。"""
 
@@ -182,6 +200,7 @@ class ToolRegistry:
 
         handler = self._handlers[name]
         execution_context = context or ToolContext()
+        scope_token = ALLOWED_TOOL_DOMAINS.set(execution_context.allowed_domains)
         try:
             if inspect.iscoroutinefunction(handler):
                 result = await asyncio.wait_for(
@@ -196,10 +215,30 @@ class ToolRegistry:
                 result = await asyncio.wait_for(result, timeout=spec.timeout_seconds)
         except TimeoutError as error:
             raise ToolExecutionError(ToolErrorCode.TIMEOUT) from error
-        except ToolError:
+        except ToolError as error:
+            if error.code is ToolErrorCode.DOMAIN_DENIED and execution_context.db is not None:
+                from app.models.user import User
+                from app.services.governance.flag_service import record_denial
+
+                user = (
+                    await execution_context.db.get(User, execution_context.user_id)
+                    if execution_context.user_id is not None
+                    else None
+                )
+                await record_denial(
+                    execution_context.db,
+                    kind="policy_denied",
+                    user=user,
+                    subject_type="tool",
+                    subject_id=name,
+                    code=error.code.value,
+                )
             raise
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             raise ToolExecutionError(ToolErrorCode.EXECUTION_FAILED) from error
+
+        finally:
+            ALLOWED_TOOL_DOMAINS.reset(scope_token)
 
         try:
             encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))

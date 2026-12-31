@@ -73,11 +73,18 @@ def knowledge_base_access_predicate(user_id: uuid.UUID) -> ColumnElement[bool]:
 
 
 async def create_knowledge_base(
-    *, owner_id: uuid.UUID, name: str, space_id: uuid.UUID | None, db: AsyncSession
+    *,
+    owner_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    name: str,
+    space_id: uuid.UUID | None,
+    db: AsyncSession,
 ) -> KnowledgeBase:
     """创建当前租户拥有的知识库。"""
 
-    knowledge_base = KnowledgeBase(owner_id=owner_id, name=name, space_id=space_id)
+    knowledge_base = KnowledgeBase(
+        owner_id=owner_id, tenant_id=tenant_id, name=name, space_id=space_id
+    )
     db.add(knowledge_base)
     await db.flush()
     return knowledge_base
@@ -148,9 +155,13 @@ async def create_text_source(
 ) -> tuple[KnowledgeSource, KnowledgeDocument]:
     """创建纯文本来源及其首个暂存版本，尚不对检索公开。"""
 
-    await writable_base(knowledge_base_id=knowledge_base_id, user_id=user_id, db=db)
+    knowledge_base = await writable_base(
+        knowledge_base_id=knowledge_base_id, user_id=user_id, db=db
+    )
+    # 来源与知识库同租户，租户从已校验的父行显式带上
     source = KnowledgeSource(
         knowledge_base_id=knowledge_base_id,
+        tenant_id=knowledge_base.tenant_id,
         name=request.name,
         source_type="text",
         source_uri=request.source_uri,
