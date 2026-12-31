@@ -1,6 +1,6 @@
 """可观测性模块：OTel 分布式追踪与 span attribute 白名单脱敏。
 
-无 OTLP 端点配置时全部 no-op，主链路零影响（Phase 8 spec §10.1）。
+无 OTLP 端点配置时全部 no-op，主链路零影响。
 """
 
 from app.observability.redaction import ALLOWED_SPAN_ATTRIBUTE_KEYS, scrub_attributes

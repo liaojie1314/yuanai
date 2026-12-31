@@ -46,12 +46,12 @@ from app.services.assistant_service import ensure_default_assistant
 from app.services.governance import audit_service, model_registry_service
 from app.services.secret_store import TenantSecretStore
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 _approvals = ApprovalService()
 _events = EventStore()
-_tools_runtime = ToolRuntimeService(build_phase6_registry(), secret_store=TenantSecretStore())
+_tools_runtime = ToolRuntimeService(build_agent_registry(), secret_store=TenantSecretStore())
 _QUEUE_ENQUEUE_TIMEOUT_SECONDS = 0.45
 
 

@@ -25,7 +25,7 @@ from app.services.ai_service import (
     ToolCallStart,
 )
 from app.services.tools.search import SearchSource
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.contracts import ToolSpec
 from app.tools.registry import ToolRegistry
 from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
@@ -110,8 +110,8 @@ async def test_agent_completes_search_extract_analyze_report_chain(
         assert url == "https://example.com/report"
         return url, "<html><title>Report</title><body>公开正文</body></html>"
 
-    monkeypatch.setattr("app.tools.builtin.phase6.search_web", fake_search_web)
-    monkeypatch.setattr("app.tools.builtin.phase6.fetch_public_html", fake_fetch_public_html)
+    monkeypatch.setattr("app.tools.builtin.cloud_tools.search_web", fake_search_web)
+    monkeypatch.setattr("app.tools.builtin.cloud_tools.fetch_public_html", fake_fetch_public_html)
 
     # 搜索与网页提取在生产中必须显式声明数据地区；本用例只验证合成链路，
     # 用本地合成描述替代真实外部目标，不改变生产工具的地区声明。
@@ -159,7 +159,7 @@ async def test_agent_completes_search_extract_analyze_report_chain(
     model = CloudChainModel()
     coordinator = AgentCoordinator(
         model_stream=model,
-        tool_registry=build_phase6_registry(),
+        tool_registry=build_agent_registry(),
         event_store=event_store,
     )
     result = await coordinator.run(run, db=db)

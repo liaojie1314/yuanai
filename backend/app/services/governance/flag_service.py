@@ -140,11 +140,11 @@ def _validate_version_target(key: str, versions: list[str] | None) -> None:
     if key.startswith(NODE_DISABLED_PREFIX) and key.endswith(".disabled"):
         return
     if key.startswith(TOOL_DISABLED_PREFIX) and key.endswith(".disabled"):
-        from app.tools.builtin import build_phase6_registry
+        from app.tools.builtin import build_agent_registry
         from app.tools.contracts import ToolRegistrationError
 
         try:
-            spec = build_phase6_registry().get_spec(
+            spec = build_agent_registry().get_spec(
                 key[len(TOOL_DISABLED_PREFIX) : -len(".disabled")]
             )
         except ToolRegistrationError as error:

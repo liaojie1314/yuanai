@@ -19,7 +19,7 @@ from app.schemas.admin_dlq import DlqEntry, DlqResponse
 from app.services.agent.access import is_agent_enabled_for
 from app.services.agent.queue import AgentQueue
 from app.services.governance import audit_service, budget_service, model_registry_service
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.contracts import SideEffect, ToolRegistrationError, ToolRisk
 
 DLQ_KEY = "agent:dlq"
@@ -141,7 +141,7 @@ async def safe_to_retry(db: AsyncSession, run: AgentRun) -> bool:
         is not None
     ):
         return False
-    registry = build_phase6_registry()
+    registry = build_agent_registry()
     for execution in await db.scalars(select(ToolExecution).where(ToolExecution.run_id == run.id)):
         try:
             spec = registry.get_spec(execution.tool_name)

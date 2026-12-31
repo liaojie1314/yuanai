@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.tools.builtin import build_builtin_registry, build_phase6_registry
+from app.tools.builtin import build_agent_registry, build_builtin_registry
 from app.tools.builtin.content_generation import MAX_DOCUMENT_OUTPUT_BYTES
 from app.tools.contracts import ToolContext, ToolErrorCode, ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry, validate_arguments_against_schema
@@ -221,7 +221,7 @@ def test_schema_type_list_rejects_invalid_type_declarations(types: list[object])
 
 async def test_document_payload_allowance_keeps_both_output_limits() -> None:
     """普通工具仍受32KiB上限，文档传输载荷超过明确额度也会拒绝。"""
-    registry = build_phase6_registry()
+    registry = build_agent_registry()
     registry.register(_spec("ordinary_large"), lambda _args, _context: {"value": "x" * (32 * 1024)})
     with pytest.raises(RuntimeError, match=ToolErrorCode.OUTPUT_TOO_LARGE.value):
         await registry.execute("ordinary_large", {"value": "ok"})

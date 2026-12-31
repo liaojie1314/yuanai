@@ -413,7 +413,7 @@ async def test_worker_execution_uses_controlled_tool_registry(
     monkeypatch.setattr(agent_worker_module, "AgentCoordinator", FakeCoordinator)
     monkeypatch.setattr(
         agent_worker_module,
-        "build_phase6_registry",
+        "build_agent_registry",
         lambda: expected_registry,
         raising=False,
     )

@@ -13,7 +13,7 @@ from app.core.database import Base
 
 
 class TenantKind(StrEnum):
-    """租户类型：首版只有个人租户，团队/工作空间租户留给 Phase 9。"""
+    """租户类型：首版只有个人租户，团队/工作空间租户留给后续空间能力。"""
 
     personal = "personal"
 

@@ -93,7 +93,7 @@ async def test_accept_rejects_invalid_enum_value(
 async def test_candidate_does_not_apply_until_accepted(
     client: AsyncClient, auth_headers: dict[str, str], db: AsyncSession
 ) -> None:
-    """未确认的候选项不改变人格（phase-7 §8.5.5：人格是身份，不能被悄悄改写）。"""
+    """未确认的候选项不改变人格：人格是身份，不能被悄悄改写。"""
 
     assistant = await _assistant(client, auth_headers, db)
     await _candidate(db, assistant, field="verbosity", value="brief")

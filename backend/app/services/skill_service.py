@@ -31,7 +31,7 @@ from app.services.skill_validation import (
     parse_manifest,
     validate_manifest_tools,
 )
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.registry import ToolRegistry
 
 
@@ -116,7 +116,7 @@ async def validate_skill_version(
     await db.flush()
     try:
         manifest = parse_manifest(version.manifest_text, version.skill_md)
-        result = validate_manifest_tools(manifest, registry or build_phase6_registry())
+        result = validate_manifest_tools(manifest, registry or build_agent_registry())
     except SkillManifestError as error:
         version.status = SkillVersionStatus.rejected
         version.validation_result = {"valid": False}
@@ -157,7 +157,7 @@ async def evaluate_skill_version(
     cases = run_static_contract_cases(
         version=version,
         active_version=_active_version(skill),
-        registry=registry or build_phase6_registry(),
+        registry=registry or build_agent_registry(),
     )
     duration_ms = int((time.perf_counter() - started) * 1000)
     passed_cases = sum(1 for case in cases if case.passed)

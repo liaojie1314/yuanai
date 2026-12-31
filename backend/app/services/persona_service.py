@@ -43,7 +43,7 @@ _VERBOSITY_TEXT = {
     PersonaVerbosity.detailed: "回答可以展开细节",
 }
 
-# 截断顺序：phase-7 §8.5.4「按开场白 → 语气 → 偏好顺序截断」，列在前面的先被丢弃。
+# 截断顺序：按开场白 → 语气 → 偏好顺序截断，列在前面的先被丢弃。
 _TRUNCATABLE_FIELDS = ("greeting", "tone", "verbosity")
 
 

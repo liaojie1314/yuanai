@@ -70,7 +70,7 @@ def test_memory_search_is_a_read_risk_tool() -> None:
 
 
 def test_read_clipboard_is_never_auto_accepted() -> None:
-    """phase-6 §9.4 要求剪贴板每次确认；Python 侧等级必须让策略关掉自动放行。
+    """剪贴板必须每次确认；Python 侧等级必须让策略关掉自动放行。
 
     节点侧的 AUTO_ACCEPT_TOOLS 只含 memory.search，这里锁住云端这一半：
     风险等级若被降回 read，PolicyEngine 会直接放行，用户再也看不到确认卡。

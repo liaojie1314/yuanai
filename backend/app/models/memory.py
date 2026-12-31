@@ -96,7 +96,7 @@ class Memory(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("tenants.id"), nullable=False, index=True
     )
-    # 为空表示用户级共享记忆，所有助理都能检索到（phase-7 §8.5.3）。
+    # 为空表示用户级共享记忆，所有助理都能检索到。
     assistant_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), nullable=True, index=True
     )

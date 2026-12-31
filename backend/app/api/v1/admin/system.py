@@ -1,4 +1,4 @@
-"""运营后台系统健康（phase-8 §4）。"""
+"""运营后台系统健康。"""
 
 from __future__ import annotations
 

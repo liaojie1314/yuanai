@@ -26,11 +26,11 @@ from app.services.skill_validation import (
     risk_rank,
     validate_manifest_tools,
 )
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.contracts import ToolRegistrationError, ToolRisk
 from app.tools.registry import ToolRegistry
 
-# phase-7 §7.3：相似任务成功完成至少 3 次才提出「保存为 Skill」。
+# 相似任务成功完成至少 3 次才提出「保存为 Skill」。
 MIN_OCCURRENCES = 3
 # 目标文本关键词的 Jaccard 阈值；低于此值视为不同任务。
 SIMILARITY_THRESHOLD = 0.6
@@ -74,7 +74,7 @@ async def suggest_skills_from_runs(
 ) -> list[SkillSuggestion]:
     """归纳当前用户重复成功的任务，产出待确认的 Skill 候选。"""
 
-    tool_registry = registry or build_phase6_registry()
+    tool_registry = registry or build_agent_registry()
     runs = list(
         (
             await db.scalars(

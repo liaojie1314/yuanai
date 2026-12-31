@@ -45,7 +45,7 @@ PERMISSIONS: frozenset[str] = frozenset(
 # - operator：运营读写（模型/开关/队列/工具/节点）+ 用量与审计只读，
 #   可发起 break-glass 但不能批准
 # - support：仅脱敏诊断
-# - workspace_member / workspace_admin：Phase 9 占位，本轮无任何权限点
+# - workspace_member / workspace_admin：工作空间角色占位，当前无任何权限点
 # - user：无 admin 权限点
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "platform_admin": PERMISSIONS,

@@ -62,9 +62,9 @@ from app.services.tools.web_security import (
     resolve_public_url,
     validate_public_url,
 )
-from app.tools.builtin import build_phase6_registry
-from app.tools.builtin.content_generation import PHASE6_WAVE2_BUILTINS
-from app.tools.builtin.phase6 import PHASE6_BUILTINS
+from app.tools.builtin import build_agent_registry
+from app.tools.builtin.cloud_tools import CLOUD_TOOL_BUILTINS
+from app.tools.builtin.content_generation import CONTENT_GENERATION_BUILTINS
 from app.tools.contracts import (
     ArtifactRef,
     Citation,
@@ -389,7 +389,7 @@ class ToolRuntimeService:
         mcp_transport: httpx.AsyncBaseTransport | None = None,
         secret_store: SecretStore | None = None,
     ) -> None:
-        self.registry = registry or build_phase6_registry()
+        self.registry = registry or build_agent_registry()
         self._mcp_transport = mcp_transport
         self._secret_store = secret_store
 
@@ -582,7 +582,7 @@ class ToolRuntimeService:
         registration = next(
             (
                 (builtin, handler)
-                for builtin, handler in (*PHASE6_BUILTINS, *PHASE6_WAVE2_BUILTINS)
+                for builtin, handler in (*CLOUD_TOOL_BUILTINS, *CONTENT_GENERATION_BUILTINS)
                 if builtin.name == spec.name and builtin.name in readers | writers
             ),
             None,

@@ -1,4 +1,4 @@
-"""运营后台 overview：一屏聚合（phase-8 §4.2）。"""
+"""运营后台 overview：一屏聚合。"""
 
 from __future__ import annotations
 

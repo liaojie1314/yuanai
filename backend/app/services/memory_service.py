@@ -151,7 +151,7 @@ class MemoryScopeConflictError(Exception):
 async def change_memory_scope(
     *, memory_id: uuid.UUID, user_id: uuid.UUID, request: MemoryScopeRequest, db: AsyncSession
 ) -> Memory:
-    """在「用户级共享」与「助理私有」之间切换一条记忆的可见范围（phase-7 §8.5.3）。"""
+    """在「用户级共享」与「助理私有」之间切换一条记忆的可见范围。"""
 
     memory = await _owned_memory(memory_id=memory_id, user_id=user_id, db=db)
     if request.scope == "user":

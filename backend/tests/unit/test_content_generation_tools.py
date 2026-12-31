@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.file import File
 from app.services import storage_service
 from app.tools.builtin.content_generation import (
+    CONTENT_GENERATION_BUILTINS,
     MAX_OCR_CHARS,
-    PHASE6_WAVE2_BUILTINS,
     _document_filename,
     build_docx,
     build_pptx,
@@ -49,7 +49,7 @@ from app.tools.registry import validate_arguments_against_schema
 def _spec(name: str) -> object:
     """按结果形状取出某个 Wave 2 工具的 spec。"""
 
-    for spec, _handler in PHASE6_WAVE2_BUILTINS:
+    for spec, _handler in CONTENT_GENERATION_BUILTINS:
         if spec.name == name:
             return spec
     raise AssertionError(f"未注册的工具 {name}")
@@ -61,10 +61,10 @@ def _spec(name: str) -> object:
 def test_wave2_tools_are_registered_once_each() -> None:
     """四个 Wave 2 工具各自只注册一次，且都在 cloud 执行。"""
 
-    names = [spec.name for spec, _handler in PHASE6_WAVE2_BUILTINS]
+    names = [spec.name for spec, _handler in CONTENT_GENERATION_BUILTINS]
     assert names == ["image_ocr", "docx_write", "xlsx_write", "pptx_write"]
     assert len(set(names)) == len(names)
-    for spec, _handler in PHASE6_WAVE2_BUILTINS:
+    for spec, _handler in CONTENT_GENERATION_BUILTINS:
         assert spec.execution_location == "cloud"
 
 
@@ -385,7 +385,7 @@ def test_read_clipboard_is_desktop_only_and_never_idempotent() -> None:
 
 
 def test_read_clipboard_risk_forces_per_call_approval() -> None:
-    """phase-6 §9.4 要求每次确认；read 等级会被 PolicyEngine 自动放行，因此必须更高。"""
+    """剪贴板读取必须每次确认；read 等级会被 PolicyEngine 自动放行，因此必须更高。"""
 
     assert READ_CLIPBOARD_SPEC.risk_level is not ToolRisk.read
     assert READ_CLIPBOARD_SPEC.risk_level is not ToolRisk.low

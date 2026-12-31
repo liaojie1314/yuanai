@@ -213,7 +213,7 @@ READ_CLIPBOARD_SPEC = ToolSpec(
             "truncated": {"type": "boolean"},
         },
     },
-    # 剪贴板是用户本机的私密缓冲区，phase-6 §9.4 要求「仅在用户主动触发且每次确认」。
+    # 剪贴板是用户本机的私密缓冲区，必须仅在用户主动触发且每次确认。
     # PolicyEngine 对 read 与 local_write 会自动放行，只有更高等级才会每次都走审批卡，
     # 因此这里取 external_side_effect —— 它在风险表里的默认策略正是「每次确认」。
     # 真实副作用为 none：读取不改变任何状态。

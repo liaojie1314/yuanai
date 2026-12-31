@@ -163,7 +163,7 @@ def child(mode: str, path: Path) -> None:
         from app.observability.tracing import setup_errors
         from app.workers import agent_worker
 
-        agent_worker.build_phase6_registry = registry
+        agent_worker.build_agent_registry = registry
         setup_errors()
         asyncio.run(agent_worker.main())
     else:

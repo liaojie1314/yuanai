@@ -52,7 +52,7 @@ def accessible_filters(
 
     filters: list[ColumnElement[bool]] = [
         Memory.user_id == user_id,
-        # 为空的 assistant_id 是用户级共享记忆，对该用户的每个助理都可见（phase-7 §8.5.3）。
+        # 为空的 assistant_id 是用户级共享记忆，对该用户的每个助理都可见。
         or_(Memory.assistant_id == assistant_id, Memory.assistant_id.is_(None)),
         Memory.status == MemoryStatus.active,
         Memory.sensitivity.not_in((MemorySensitivity.sensitive, MemorySensitivity.restricted)),

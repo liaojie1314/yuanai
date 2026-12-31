@@ -28,7 +28,7 @@ _MIGRATION_PATH = (
 def _load_backfill() -> Callable[[Connection], None]:
     """从迁移文件加载存量租户回填函数。"""
 
-    spec = importlib.util.spec_from_file_location("_phase8_tenant_migration", _MIGRATION_PATH)
+    spec = importlib.util.spec_from_file_location("_tenant_migration", _MIGRATION_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

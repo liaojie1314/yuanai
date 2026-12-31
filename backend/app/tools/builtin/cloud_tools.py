@@ -438,7 +438,7 @@ async def browser_screenshot(arguments: dict[str, object], context: ToolContext)
         raise ToolError(ToolErrorCode.EXECUTION_FAILED, error.code) from error
 
 
-PHASE6_BUILTINS = (
+CLOUD_TOOL_BUILTINS = (
     (WEB_SEARCH_SPEC, web_search),
     (WEB_EXTRACT_SPEC, web_extract),
     (FILE_READ_SPEC, files_read),

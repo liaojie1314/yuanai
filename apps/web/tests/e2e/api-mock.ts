@@ -315,7 +315,7 @@ export async function setupApiMocks(
       nodeId: null,
       riskLevel: 'read',
       sideEffect: 'none',
-      argumentsPreview: { query: 'Phase 6' },
+      argumentsPreview: { query: 'synthetic query' },
       argumentsHash: 'hash-1',
       idempotencyKey: null,
       status: 'succeeded',

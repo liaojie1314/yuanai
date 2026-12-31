@@ -32,7 +32,7 @@ from app.services.agent.queue import (
 )
 from app.services.memory_queue import enqueue_extraction
 from app.services.persona_service import build_persona_fragment
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def _execute_agent_run(item: QueueItem, token: CancellationToken) -> None:
         max_cost_cny = Decimal(str(settings.agent_default_max_cost_cny))
         max_duration = float(settings.agent_default_max_duration_seconds)
         coordinator = AgentCoordinator(
-            tool_registry=build_phase6_registry(),
+            tool_registry=build_agent_registry(),
             event_store=EventStore(queue=AgentQueue(redis_client)),
             budget=CoordinatorBudget(
                 max_tokens=max_tokens,

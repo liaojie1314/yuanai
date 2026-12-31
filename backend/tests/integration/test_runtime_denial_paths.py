@@ -28,7 +28,7 @@ from app.services.ai_service import (
 )
 from app.services.governance import flag_service, model_registry_service
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
-from app.tools.builtin.phase6 import WEB_EXTRACT_SPEC, web_extract
+from app.tools.builtin.cloud_tools import WEB_EXTRACT_SPEC, web_extract
 from app.tools.registry import ToolRegistry
 from tests.conftest import TestSessionLocal
 from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401

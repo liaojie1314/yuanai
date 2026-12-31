@@ -1,5 +1,5 @@
 /**
- * 离线生成 CycloneDX SBOM（Phase 8 安全工程）。
+ * 离线生成 CycloneDX SBOM。
  *
  * 数据源只有仓库内两份锁文件，**不发起任何网络请求**：
  * - npm 生态：解析 `pnpm-lock.yaml` 的 packages: 段（完整依赖图）

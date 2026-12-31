@@ -1,4 +1,4 @@
-"""运营后台成本拆分（phase-8 §4.2）。"""
+"""运营后台成本拆分。"""
 
 from __future__ import annotations
 

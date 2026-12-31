@@ -18,7 +18,7 @@ from app.schemas.admin_tools import (
 from app.services import mcp_management_service
 from app.services.governance import audit_service, flag_service
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
-from app.tools.builtin import build_phase6_registry
+from app.tools.builtin import build_agent_registry
 from app.tools.contracts import ToolRegistrationError
 
 runtime = ToolRuntimeService()
@@ -51,7 +51,7 @@ def _server_view(server: McpServer) -> AdminMcpServer:
 async def list_tools(db: AsyncSession) -> AdminToolsResponse:
     """从真实注册表与数据库读取工具和 MCP 状态。"""
     tools = []
-    for spec in build_phase6_registry().list_specs():
+    for spec in build_agent_registry().list_specs():
         disabled = await flag_service.enabled(db, f"tool.{spec.name}.disabled")
         tools.append(
             AdminTool(
@@ -70,7 +70,7 @@ async def list_tools(db: AsyncSession) -> AdminToolsResponse:
 async def set_tool_enabled(db: AsyncSession, actor: User, name: str, enabled: bool) -> None:
     """工具启停复用实际执行门禁读取的全局 kill switch。"""
     try:
-        build_phase6_registry().get_spec(name)
+        build_agent_registry().get_spec(name)
     except ToolRegistrationError as error:
         raise HTTPException(404, {"code": "TOOL_NOT_FOUND", "message": "工具不存在"}) from error
     await flag_service.upsert_flag(

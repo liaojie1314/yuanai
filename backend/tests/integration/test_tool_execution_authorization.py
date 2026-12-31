@@ -36,7 +36,7 @@ from app.services.ai_service import (
 )
 from app.services.storage_service import LocalStorageService
 from app.services.tool_runtime_service import ToolRuntimeError, ToolRuntimeService
-from app.tools.builtin import build_phase6_registry, content_generation, phase6
+from app.tools.builtin import build_agent_registry, cloud_tools, content_generation
 from app.tools.contracts import ToolRisk, ToolSpec
 from app.tools.registry import ToolRegistry
 from tests.governance_fixtures import synthetic_runtime_model  # noqa: F401
@@ -49,7 +49,7 @@ def scoped_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LocalStorag
     monkeypatch.setattr(settings, "local_uploads_dir", str(tmp_path))
     store = LocalStorageService()
     monkeypatch.setattr(tool_runtime_service, "storage", store)
-    monkeypatch.setattr(phase6, "storage", store)
+    monkeypatch.setattr(cloud_tools, "storage", store)
     monkeypatch.setattr(content_generation, "storage", store)
     monkeypatch.setattr(content_generation, "resolve_ocr_backend", lambda: None)
     return store
@@ -272,16 +272,16 @@ async def test_same_name_or_schema_cannot_impersonate_platform_registration(
     """同名、相同 schema 或 MCP 位置都不能替代平台可信注册。"""
     row = await _file(db, test_user, scoped_store)
     registry = ToolRegistry()
-    spec = phase6.FILE_READ_SPEC
+    spec = cloud_tools.FILE_READ_SPEC
     handler = AsyncMock(return_value={"unexpected": True})
     if substitution == "spec":
         spec = spec.model_copy(update={"version": "untrusted-version"})
-        registry.register(spec, phase6.files_read)
+        registry.register(spec, cloud_tools.files_read)
     elif substitution == "empty_scopes":
         spec = spec.model_copy(update={"required_scopes": set()})
-        registry.register(spec, phase6.files_read)
+        registry.register(spec, cloud_tools.files_read)
     else:
-        registry.register(spec, handler if substitution == "handler" else phase6.files_read)
+        registry.register(spec, handler if substitution == "handler" else cloud_tools.files_read)
     runtime = ToolRuntimeService(registry)
     with pytest.raises(ToolRuntimeError, match="TOOL_SCOPE_UNVERIFIED"):
         await runtime.check_governance(
@@ -478,7 +478,7 @@ async def test_coordinator_sends_document_reference_instead_of_base64(
 
     result = await AgentCoordinator(
         model_stream=stream,
-        tool_registry=build_phase6_registry(),
+        tool_registry=build_agent_registry(),
         budget=CoordinatorBudget(max_tokens=200000, max_cost_cny=Decimal("1")),
     ).run(run, db=db)
     await db.commit()

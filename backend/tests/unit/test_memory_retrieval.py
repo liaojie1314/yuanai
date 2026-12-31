@@ -281,7 +281,7 @@ async def test_blank_query_recalls_nothing(db, test_user: User) -> None:
 
 @pytest.mark.asyncio
 async def test_user_level_memory_is_accessible_to_every_assistant(db, test_user: User) -> None:
-    """assistant_id 为空的记忆对该用户的任一助理都可检索（phase-7 §8.5.3）。"""
+    """assistant_id 为空的记忆对该用户的任一助理都可检索。"""
 
     assistant = Assistant(
         user_id=test_user.id,

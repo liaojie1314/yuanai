@@ -242,9 +242,9 @@ async def test_snapshot_rejects_mismatched_tenant_in_both_entrypoints(
 
 async def test_catalog_keeps_authoritative_or_unknown_region(db: AsyncSession) -> None:
     """工具地区只读真实代码元数据，未知值原样保留为 null。"""
-    from app.tools.builtin import build_phase6_registry
+    from app.tools.builtin import build_agent_registry
 
     catalog = await admin_tools.list_tools(db)
-    specs = {spec.name: spec for spec in build_phase6_registry().list_specs()}
+    specs = {spec.name: spec for spec in build_agent_registry().list_specs()}
     assert all(tool.data_region == specs[tool.name].data_region for tool in catalog.tools)
     assert "dataRegion" in catalog.tools[0].model_dump(by_alias=True)

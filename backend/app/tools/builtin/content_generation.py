@@ -405,7 +405,7 @@ async def pptx_write(arguments: dict[str, object], _context: ToolContext) -> Too
     return _workspace_document(name, payload, _PPTX_MIME)
 
 
-PHASE6_WAVE2_BUILTINS = (
+CONTENT_GENERATION_BUILTINS = (
     (_IMAGE_OCR_SPEC, image_ocr),
     (_DOCX_WRITE_SPEC, docx_write),
     (_XLSX_WRITE_SPEC, xlsx_write),
@@ -414,7 +414,7 @@ PHASE6_WAVE2_BUILTINS = (
 
 __all__ = [
     "MAX_OCR_CHARS",
-    "PHASE6_WAVE2_BUILTINS",
+    "CONTENT_GENERATION_BUILTINS",
     "build_docx",
     "build_pptx",
     "build_xlsx",
