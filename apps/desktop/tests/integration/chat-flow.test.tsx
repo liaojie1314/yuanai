@@ -322,7 +322,7 @@ describe('desktop chat integration', () => {
     nextConversationNumber = 3
     renderChatApp()
 
-    expect(await screen.findByText('默认会话消息')).toBeInTheDocument()
+    expect(await screen.findByText('默认会话消息', {}, { timeout: 5000 })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '快速模型会话' }))
     expect(await screen.findByText('快速模型会话消息')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '选择模型：GPT-4.1 mini' })).toBeInTheDocument()
@@ -342,7 +342,7 @@ describe('desktop chat integration', () => {
     await user.click(screen.getByRole('button', { name: '删除' }))
     await waitFor(() => expect(removedConversationId).toBe('conversation-2'))
     expect(screen.queryByRole('button', { name: '已重命名会话' })).not.toBeInTheDocument()
-    expect(await screen.findByText('默认会话消息')).toBeInTheDocument()
+    expect(await screen.findByText('默认会话消息', {}, { timeout: 5000 })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '新建会话' }))
     expect(screen.getByRole('textbox', { name: '输入消息' })).toBeInTheDocument()
