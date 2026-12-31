@@ -77,12 +77,12 @@ uv run alembic upgrade head
 
 ### 常见失败排查
 
-| 现象                                              | 原因                                                             | 处理                                                                                                                          |
-| ------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| GitHub 授权后 `redirect_uri is not associated...` | Callback URL 与 OAuth App 配置不完全一致（哪怕差个尾斜杠都不行） | 到 GitHub 页面重新校对，或调整 `GITHUB_REDIRECT_URI`                                                                          |
-| 前端 callback 页 toast `OAUTH_STATE_INVALID`      | state 已过期（>5 分钟）或已被消费                                | 让用户重新点登录按钮；后台 Redis 可用性要保证                                                                                 |
-| toast `OAUTH_EMAIL_UNAVAILABLE`                   | GitHub 账号未公开 primary email                                  | 让用户在 <https://github.com/settings/emails> 里勾选 "Keep my email addresses private" 关掉，或至少设一个可读的 primary email |
-| 后端 503 `OAUTH_NOT_CONFIGURED`                   | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 没配                 | 补 `.env` 并重启后端                                                                                                          |
+| 现象                                              | 原因                                                             | 处理                                                                                                                                         |
+| ------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub 授权后 `redirect_uri is not associated...` | Callback URL 与 OAuth App 配置不完全一致（哪怕差个尾斜杠都不行） | 到 GitHub 页面重新校对，或调整 `GITHUB_REDIRECT_URI`                                                                                         |
+| 前端 callback 页 toast `OAUTH_STATE_INVALID`      | state 已过期（>5 分钟）或已被消费                                | 让用户重新点登录按钮；后台 Redis 可用性要保证                                                                                                |
+| toast `OAUTH_EMAIL_UNAVAILABLE`                   | GitHub 账号未公开 primary email                                  | 让用户在 <https://github.com/settings/emails> 里取消勾选 "Keep my email addresses private"（关闭隐私隐藏），或至少设一个可读的 primary email |
+| 后端 503 `OAUTH_NOT_CONFIGURED`                   | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 没配                 | 补 `.env` 并重启后端                                                                                                                         |
 
 ---
 

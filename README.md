@@ -79,7 +79,7 @@ Web 与桌面端由 Playwright 驱动真实界面操作产生，移动端在 And
 
 - **多端对话与账号**：Web、Android、iOS、Windows、macOS、Linux；账户与三方登录、会话管理、SSE 流式回复、
   Markdown/代码高亮、文件与图片上传、语音输入、多模型切换、联网搜索、明暗主题与多端 UI 适配。
-  Android 已实测，iOS 未实测。
+  Android 已实测，iOS 未实测；Windows/macOS 安装包、代码签名、自动更新与 `yuanai://` 系统注册尚未完成验收。
 - **模型与媒体**：接入 DeepSeek、Agnes、OpenAI、Anthropic 等模型；图片、视频与音乐生成可独立配置。
   音乐生成使用本机 MusicGen（纯音乐）或 ACE-Step（歌词歌曲），属于独立媒体能力，不计入 Phase 6 Wave。
 - **Agent、工具与执行**：多步 Agent Run 与状态机、审批暂停/恢复、预算闸、工具注册表、MCP、云端沙箱与桌面执行节点；
@@ -195,7 +195,7 @@ pnpm package:desktop
 
 ```bash
 DEEPSEEK_API_KEY=sk-xxxxxxxx    # DeepSeek V4
-AGNES_API_KEY=sk-xxxxxxxx       # Agnes 2.5 Flash / Image 2.1 Flash / Video V2.0
+AGNES_API_KEY=sk-xxxxxxxx       # Agnes 3.0 Flash / 图片与视频模型
 OPENAI_API_KEY=sk-proj-xxxxxxx  # GPT-4o（可选）
 ANTHROPIC_API_KEY=sk-ant-xxxxx  # Claude 3.5 Sonnet（可选）
 ```
@@ -270,27 +270,12 @@ Apple 因 $99/年会员费不列入路线。
 
 ## 文档
 
-| 文档                                                           | 说明                                                 |
-| -------------------------------------------------------------- | ---------------------------------------------------- |
-| [**文档索引**](docs/README.md)                                 | **文档总入口**，全部文档从这里找                     |
-| [**交付状态总表**](docs/master-plan.md)                        | **单一真源**：阶段状态、未做清单、验收缺口与运行证据 |
-| [**迭代路线图**](docs/ROADMAP.md)                              | 跨阶段依赖与推荐阅读路线                             |
-| [开发运行指南](docs/dev-guide.md)                              | Mock / 全栈模式、常驻 worker 与本地服务              |
-| [AI 大模型接入指南](docs/ai-providers.md)                      | API Key、Provider 与联网搜索配置                     |
-| [媒体生成与音乐配置](docs/media-generation.md)                 | 图片、视频、音乐任务与本机 MusicGen 配置             |
-| [架构设计](docs/architecture.md)                               | 系统架构、数据流与组件关系                           |
-| [API 设计](docs/api-design.md)                                 | 后端接口完整规范                                     |
-| [UI 规范](docs/ui-spec.md)                                     | 设计系统与组件规范                                   |
-| [安全威胁模型](docs/security/threat-model.md)                  | 资产、信任边界、STRIDE 威胁与残余风险                |
-| [SecretStore 主密钥轮换](docs/security/secret-key-rotation.md) | 双密钥过渡、原子重加密流程与安全约束                 |
-| [SLO 与告警](docs/slo.md)                                      | 服务目标、测量方法与告警映射                         |
-| [灾备演练记录](docs/dr-drills.md)                              | 本地隔离恢复演练与 RPO/RTO 边界                      |
-| [运维手册](docs/runbooks/)                                     | 告警处置、DLQ 对账、熔断与 kill switch               |
-| [阶段设计文档](docs/phases/)                                   | Phase 0–17 阶段设计；状态统一看 master-plan          |
-| [桌面端说明](apps/desktop/README.md)                           | Electron 启动、测试与打包                            |
-| [发版与 CI/CD](docs/release.md)                                | release-it、Secrets 与 Actions                       |
-| [跨端排障记录](docs/troubleshooting.md)                        | 已解决问题和真机调试方法                             |
-| [部署指南](docs/deployment.md)                                 | 服务器选型、配置推荐、域名与 HTTPS                   |
+- **[文档索引](docs/README.md)** — 全部文档总入口
+- **[交付状态总表](docs/master-plan.md)** — 唯一真源：阶段状态、未做清单与运行证据
+- **[迭代路线图](docs/ROADMAP.md)** — 跨阶段依赖与推荐阅读顺序
+- **[开发运行指南](docs/dev-guide.md)** — Mock / 全栈启动、常驻 worker 与本地服务
+- **[AI 大模型接入指南](docs/ai-providers.md)** — Provider、API Key 与联网搜索配置
+- **[发版与 CI/CD](docs/release.md)** — release-it、Secrets 与 Actions
 
 ## 目录结构
 
@@ -343,5 +328,6 @@ yuanai/
 - **人格只影响表达方式**：人格片段恒在平台安全策略之后，不放宽安全与拒绝边界；桌面端与移动端目前只提供
   会话头部的助理标签与切换，助理增删改与人格编辑器仍在 Web。
 - **范围与验收边界**：工具/沙箱/存储等第三方费用尚未归集，非模型计价按已确认规格延期（见 master-plan §2.15）；
-  移动端原生 Google Sign-In 尚未真机联调，iOS 未实测；除人格链路外的 Web E2E 使用受控路由 mock。
+  移动端原生 Google Sign-In 尚未真机联调，iOS 未实测；Windows/macOS 安装包、代码签名、自动更新源与
+  `yuanai://` 系统注册仍未验收；除人格链路外的 Web E2E 使用受控路由 mock。
   自动化与本地真实运行证据均**不构成生产部署放行**。

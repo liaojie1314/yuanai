@@ -1,6 +1,6 @@
 # 元AI 文档索引
 
-本目录是项目文档的唯一入口；`docs-internal/` 已撤销，`.codex/` 仅保留不入 Git 的本机环境记录。
+本目录是项目文档的唯一入口；`docs-internal/` 已撤销，`.codex/` 仅保留不入 Git 的本机执行与环境记录。
 项目入口：[README](../README.md)（产品与快速开始）· [CLAUDE.md](../CLAUDE.md)（开发导航）·
 [AGENTS.md](../AGENTS.md)（AI 代理操作规范）。
 
@@ -13,12 +13,12 @@
 
 按顺序阅读即可跑起来并遵守项目门禁；理解全貌后，再按任务查后续分类。
 
-| 顺序 | 文档                                 | 说明                                          |
-| ---- | ------------------------------------ | --------------------------------------------- |
-| 1    | [开发运行指南](dev-guide.md)         | Mock / 全栈模式启动、常驻 worker 与本地服务   |
-| 2    | [AI 大模型接入指南](ai-providers.md) | DeepSeek / OpenAI / Claude 等 Key 与搜索配置  |
-| 3    | [开发规范](dev-standards.md)         | TypeScript / Python / ESLint / Prettier / Git |
-| 4    | [测试规范](testing-standards.md)     | 单元 / 集成 / E2E 规范与覆盖率门禁            |
+| 顺序 | 文档                                 | 说明                                                 |
+| ---- | ------------------------------------ | ---------------------------------------------------- |
+| 1    | [开发运行指南](dev-guide.md)         | Mock / 全栈模式启动、常驻 worker 与本地服务          |
+| 2    | [AI 大模型接入指南](ai-providers.md) | DeepSeek / Agnes / OpenAI / Claude 等 Key 与搜索配置 |
+| 3    | [开发规范](dev-standards.md)         | TypeScript / Python / ESLint / Prettier / Git        |
+| 4    | [测试规范](testing-standards.md)     | 单元 / 集成 / E2E 规范与覆盖率门禁                   |
 
 ## 核心参考
 
@@ -101,8 +101,9 @@
   计划是**一次性执行脚本**，写完即用于执行，勾选框不回填；状态一律回写 master-plan。
 - [progress/](progress/) — 阶段与功能的交付过程记录（Phase 5/6/7 检查点、任务进度）。
 
-> 与本机环境相关的记录（运行时 PATH、依赖缺失、临时服务不可用）不入库，
-> 保存在仓库根目录被 Git 忽略的 `.codex/`：`runtime-toolchain.md`、`environment-issues.md`。
+> 与本机环境和执行验收相关的记录（运行时 PATH、依赖缺失、临时服务不可用、验收日志与证据）不入库，
+> 保存在仓库根目录被 Git 忽略的 `.codex/`，例如 `runtime-toolchain.md`、`environment-issues.md`
+> 以及阶段验收结果文件。
 > 历史 plan/progress 文件中出现的 `.codex/plans/`、`.codex/*-progress.md` 路径为当时的真实记录，
 > 这些文件现已迁入 `docs/superpowers/plans/` 与 `docs/progress/`，历史表述保持原样不改写。
 

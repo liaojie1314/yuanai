@@ -15,7 +15,7 @@ yuanai 是一个多端 AI 聊天应用，功能对标 ChatGPT，支持 Android�
 | [**交付状态总表**](docs/master-plan.md)                        | **单一真源**：阶段状态、未做清单、验收缺口与运行证据 |
 | [**迭代路线图**](docs/ROADMAP.md)                              | 跨阶段依赖与推荐阅读路线                             |
 | [**开发运行指南**](docs/dev-guide.md)                          | **⬅ 新人先读** Mock/全栈启动、常驻 worker 与本地服务 |
-| [**AI 大模型接入指南**](docs/ai-providers.md)                  | DeepSeek/OpenAI/Claude 等 API Key 与 Provider 配置   |
+| [**AI 大模型接入指南**](docs/ai-providers.md)                  | DeepSeek/Agnes/OpenAI/Claude 等 Key 与 Provider 配置 |
 | [架构设计](docs/architecture.md)                               | 系统架构、数据流与组件关系                           |
 | [API 设计](docs/api-design.md)                                 | 后端接口完整规范                                     |
 | [UI 规范](docs/ui-spec.md)                                     | 设计系统、颜色与组件规范                             |
@@ -144,7 +144,8 @@ yuanai/
 
 以下与 README 的能力概述保持同一口径；各能力是否完成阶段验收，一律看 [交付状态总表](docs/master-plan.md)。
 
-- **多端对话与账号**：Web / Android / iOS / Windows / macOS / Linux（Android 已实测，iOS 未实测）；
+- **多端对话与账号**：Web / Android / iOS / Windows / macOS / Linux（Android 已实测，iOS 未实测；
+  Windows/macOS 安装包、签名、自动更新与 `yuanai://` 系统注册尚未验收）；
   账户与三方登录、会话管理、SSE 流式回复、Markdown/代码高亮、文件/图片上传、语音输入、多模型切换、
   联网搜索、明暗主题与多端 UI 适配。
 - **模型与媒体**：DeepSeek / Agnes / OpenAI / Anthropic 等模型；图片、视频与音乐生成独立配置；
