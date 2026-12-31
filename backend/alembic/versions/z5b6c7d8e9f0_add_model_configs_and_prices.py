@@ -9,7 +9,7 @@ DeepSeek 两个模型的静态定价（agnes 系列代码目录无价，不造�
 """
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 
@@ -100,7 +100,7 @@ def upgrade() -> None:
         "agent_runs",
         sa.Column("requested_model", sa.String(length=100), nullable=True),
     )
-    seeded_at = datetime.now(timezone.utc).isoformat()
+    seeded_at = datetime.now(UTC).isoformat()
     for model_key, prices in _SEED_PRICES:
         op.execute(
             sa.text(
