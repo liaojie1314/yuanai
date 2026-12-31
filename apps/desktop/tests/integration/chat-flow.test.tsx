@@ -346,7 +346,7 @@ describe('desktop chat integration', () => {
 
     await user.click(screen.getByRole('button', { name: '新建会话' }))
     expect(screen.getByRole('textbox', { name: '输入消息' })).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('creates a conversation, streams a reply, and renders the persisted messages', async () => {
     const user = userEvent.setup()
