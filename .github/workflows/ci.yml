@@ -112,16 +112,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      - name: Install Python
+        run: uv python install 3.12
       - name: Install backend dependencies
         working-directory: backend
         run: uv sync --locked --python 3.12
