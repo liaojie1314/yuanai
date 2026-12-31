@@ -112,6 +112,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
         with:
@@ -120,7 +124,7 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --locked
+        run: uv sync --locked --python 3.12
       # stdio MCP 单测会真实启动 bubblewrap 沙箱；runner 需要安装并放开非特权 userns
       - name: Install sandbox runtime
         run: |
