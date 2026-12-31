@@ -36,16 +36,17 @@
 
 ## 运维与安全
 
-| 文档                                                      | 说明                                   |
-| --------------------------------------------------------- | -------------------------------------- |
-| [安全威胁模型](security/threat-model.md)                  | 资产、信任边界、STRIDE 威胁与残余风险  |
-| [SecretStore 主密钥轮换](security/secret-key-rotation.md) | 双密钥过渡、原子重加密流程与安全约束   |
-| [SLO 与告警](slo.md)                                      | 服务目标、测量方法与告警映射           |
-| [灾备演练记录](dr-drills.md)                              | 本地隔离恢复演练与 RPO/RTO 边界        |
-| [运维手册](runbooks/)                                     | 告警处置、DLQ 对账、熔断与 kill switch |
-| [部署指南](deployment.md)                                 | 服务器选型、配置推荐、域名与 HTTPS     |
-| [发版与 CI/CD](release.md)                                | release-it、Secrets 与 Actions         |
-| [跨端排障记录](troubleshooting.md)                        | 已解决问题与真机调试方法               |
+| 文档                                                      | 说明                                    |
+| --------------------------------------------------------- | --------------------------------------- |
+| [安全威胁模型](security/threat-model.md)                  | 资产、信任边界、STRIDE 威胁与残余风险   |
+| [Phase 8 安全评审](security/phase-8-security-review.md)   | 本地验收安全评审结论与 Phase 9 前提核对 |
+| [SecretStore 主密钥轮换](security/secret-key-rotation.md) | 双密钥过渡、原子重加密流程与安全约束    |
+| [SLO 与告警](slo.md)                                      | 服务目标、测量方法与告警映射            |
+| [灾备演练记录](dr-drills.md)                              | 本地隔离恢复演练与 RPO/RTO 边界         |
+| [运维手册](runbooks/)                                     | 告警处置、DLQ 对账、熔断与 kill switch  |
+| [部署指南](deployment.md)                                 | 服务器选型、配置推荐、域名与 HTTPS      |
+| [发版与 CI/CD](release.md)                                | release-it、Secrets 与 Actions          |
+| [跨端排障记录](troubleshooting.md)                        | 已解决问题与真机调试方法                |
 
 ### 运维手册
 

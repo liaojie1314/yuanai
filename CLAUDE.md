@@ -167,9 +167,10 @@ yuanai/
 
 - **Phase 0–1**：脚手架与后端核心已交付。
 - **Phase 2–7**：已合入 `dev`，但各阶段仍有未关闭验收项；逐项状态与未做清单以 master-plan 为准。
-- **Phase 8**：治理与运营后台在 `feature/phase-8-governance` 实施；独立后台、用户控制中心、模型策略/预算、
-  数据权利、灾备与可观测等当前进展和未关闭项以
-  [master-plan §2.15](docs/master-plan.md#215-治理与运营后台2026-11-07实施中) 为准。
+- **Phase 8**：本地验收完成（10 条验收标准、六类安全演练、Admin/Web 真实 E2E 与本地观测探针通过）；
+  独立后台、用户控制中心、模型策略/预算、数据权利、灾备与可观测均已收口。
+  生产部署、Windows/macOS 签名与发布放行按本轮不做保留；详情见
+  [master-plan §2.15](docs/master-plan.md#215-治理与运营后台2026-12-31本地验收完成)。
 - **Phase 9–17**：仅有阶段设计文档，尚未开工；跨阶段依赖与阅读顺序见 [迭代路线图](docs/ROADMAP.md)。
 
 开发时特别留意：`pnpm dev:real` 不启动 `agent:worker`、`memory:worker`、`node:sweeper`、

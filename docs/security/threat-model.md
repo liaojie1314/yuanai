@@ -81,5 +81,6 @@
 
 ## 4. 演练映射
 
-§9.1/§13.3 演练以 `backend/tests/integration/test_security_drills.py` 常驻回归（见实现计划 T19）；
+§9.1/§13.3 演练以 `backend/tests/integration/test_security_drills.py` 常驻回归；
 灾备演练脚本在 `scripts/dr/`，RPO/RTO 实测记录见 [docs/dr-drills.md](../dr-drills.md)。
+本地验收安全评审结论见 [phase-8-security-review.md](phase-8-security-review.md)。
